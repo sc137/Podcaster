@@ -220,6 +220,12 @@ export function episodeKey(ep) {
   return String(ep.guid || ep.audioUrl || ep.episodeId || ep.title || '');
 }
 
+/** A play/pause indicator shows "playing" only for the loaded
+ * episode while audio is actually running (not paused, not ended). */
+export function isPlayingEpisode(currentKey, key, { paused = true, ended = false } = {}) {
+  return Boolean(key) && currentKey === key && !paused && !ended;
+}
+
 export function clamp(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }
