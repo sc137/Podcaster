@@ -27,7 +27,7 @@
 // proxy (e.g. a personal Cloudflare Worker) as a CORS fallback; see
 // fetchFeedText in util.js for the direct-first privacy ordering.
 
-import { parseOPML, parseOPMLDocument, generateOPML, mergeSubscriptions, normalizeFeedUrl, buildOpmlPreviewRows, normalizeFollowedOpmlLists, mergeFollowedOpmlLists, OPML_PREVIEW_LIMIT, splitPublicSubscriptions, opmlPublishSignature, githubContentsUrl, githubPublishPayload, githubPublicUrls, githubGistPayload, githubGistUrls } from './opml.js';
+import { parseOPML, parseOPMLDocument, generateOPML, mergeSubscriptions, normalizeFeedUrl, buildOpmlPreviewRows, normalizeFollowedOpmlLists, mergeFollowedOpmlLists, OPML_PREVIEW_LIMIT, splitPublicSubscriptions, opmlPublishSignature, githubGistPayload, githubGistUrls } from './opml.js';
 import { findAppleMatch, appleIdOf, mapAppleLookup, isCacheFresh } from './apple.js';
 import { createPodcastIndexClient } from './podcastindex.js';
 import { createRobotClient } from './robot.js';
@@ -41,7 +41,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.13.1';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -134,12 +134,12 @@ let showDownloadRetention = normalizeShowDownloadRetentionMap(
 // Published OPML lists imported from a URL and followed for new
 // shows: [{ url, title, lastImportAt, lastCheckedAt, seenFeedUrls }].
 let followedOpmlLists = normalizeFollowedOpmlLists(LS.get('followedOpmlLists', []));
-// Auto-save OPML publishing config. Contains secrets (worker secret,
-// GitHub token): device-only, never in JSON backups, erased with
-// all local data. The local-file handle itself lives in IndexedDB.
+// Auto-save OPML config. Local file is the standard export; a
+// public GitHub Gist is the optional advanced publish target. The
+// Gist token is a secret: device-only, never in JSON backups,
+// erased with all local data. The local-file handle lives in
+// IndexedDB.
 const defaultAutoSaveOpml = () => ({
-  worker: { enabled: false, url: '', secret: '' },
-  github: { enabled: false, owner: '', repo: '', path: 'subscriptions.opml', token: '' },
   gist: { enabled: false, token: '', gistId: '', owner: '' },
   local: { enabled: false, fileName: '' },
   lastSavedAt: '',
@@ -149,9 +149,10 @@ const defaultAutoSaveOpml = () => ({
 let autoSaveOpml = (() => {
   const saved = LS.get('autoSaveOpml', null) || {};
   const base = defaultAutoSaveOpml();
+  // v1.13.1 dropped GitHub-repo and Worker OPML publishing: any
+  // orphaned worker/github config (incl. secrets) is discarded here
+  // and the cleaned shape is persisted below.
   return {
-    worker: { ...base.worker, ...(saved.worker || {}) },
-    github: { ...base.github, ...(saved.github || {}) },
     gist: { ...base.gist, ...(saved.gist || {}) },
     local: { ...base.local, ...(saved.local || {}) },
     lastSavedAt: saved.lastSavedAt || '',
@@ -160,6 +161,11 @@ let autoSaveOpml = (() => {
   };
 })();
 const saveAutoSaveOpml = () => LS.set('autoSaveOpml', autoSaveOpml);
+// Persist the cleaned config if a pre-1.13.1 save carried removed
+// destinations, so their secrets do not linger in local storage.
+if (LS.get('autoSaveOpml', null)?.worker || LS.get('autoSaveOpml', null)?.github) {
+  saveAutoSaveOpml();
+}
 
 const saveSubs = () => { LS.set('subscriptions', subscriptions); mirrorToIdb(); scheduleOpmlAutoSave(); };
 const saveSettings = () => { LS.set('settings', settings); mirrorToIdb(); };
@@ -2201,7 +2207,7 @@ let showState = { show: null, data: null, error: '', loading: false };
 // EPISODE_PAGE_SIZE. Reset when a different show is opened; kept
 // across refresh/re-render of the same show.
 let showEpisodePage = { feedUrl: '', visibleCount: EPISODE_PAGE_SIZE };
-let episodeState = { ep: null, show: null, notes: null, notesError: '', chapters: null, transcript: null, loadingNotes: false };
+let episodeState = { ep: null, show: null, notes: null, notesError: '', chapters: null, transcript: null, loadingNotes: false, focusNotes: false };
 
 function navigate(next, { replace = false } = {}) {
   if (!replace && route.name !== next.name) routeStack.push(route);
@@ -2878,6 +2884,9 @@ async function loadEpisodeNotes(ep, show) {
   }
   episodeState.loadingNotes = false;
   if (route.name === 'episode') render();
+  // Notes are in: one last scroll to them, then stop steering scroll
+  // (chapters/transcript arriving later must not yank the page).
+  episodeState.focusNotes = false;
   // Chapters + transcript, best effort, straight from the feed's links.
   const full = episodeState.ep;
   // If this episode is playing from a copy without a chaptersUrl
@@ -2927,8 +2936,8 @@ async function loadEpisodeNotes(ep, show) {
   }
 }
 
-function openEpisode(ep, show) {
-  episodeState = { ep, show, notes: null, notesError: '', chapters: null, transcript: null, loadingNotes: false };
+function openEpisode(ep, show, { focusNotes = false } = {}) {
+  episodeState = { ep, show, notes: null, notesError: '', chapters: null, transcript: null, loadingNotes: false, focusNotes };
   episodeRegistry.set(episodeKey(ep), { ep, show });
   navigate({ name: 'episode', key: episodeKey(ep) });
   loadEpisodeNotes(ep, show);
@@ -2974,7 +2983,7 @@ function episodeView() {
     ${chapters?.length ? `<h2>Chapters</h2><ul class="chapters">${chapters.map((c) => `
       <li><button data-action="seek-to" data-seconds="${c.start}">
         <span class="tc">${formatTime(c.start)}</span><span>${esc(c.title)}</span></button></li>`).join('')}</ul>` : ''}
-    <h2>Show notes</h2>
+    <h2 id="showNotesHeading" tabindex="-1">Show notes</h2>
     ${loadingNotes ? '<p class="spinner">Loading notes from the feed…</p>' : ''}
     ${notesError ? `<div class="notice"><p style="margin:0">${esc(notesError)}</p></div>` : ''}
     ${notes ? `<div class="notes">${renderNotesHtml(notes)}</div>` : (loadingNotes ? '' : '<p class="muted">No show notes in the feed for this episode.</p>')}
@@ -3661,11 +3670,11 @@ function importSelectedOpmlPreview() {
 
 
 // --------------------------------------------------- auto-save OPML publish
-// Optionally publish a public OPML feed of your subscriptions and
-// keep it current: on subscription change (debounced), the OPML of
-// PUBLIC feeds only is written to each enabled destination — your
-// Cloudflare Worker (/opml), a GitHub repo file, or a local file
-// (File System Access, desktop Chrome/Edge). Private/member token
+// Keep an OPML file of your subscriptions current: on subscription
+// change (debounced), the OPML of PUBLIC feeds only is written to
+// each enabled destination — a local file (the standard export;
+// File System Access, desktop Chrome/Edge) and/or, as an advanced
+// option, a public GitHub Gist. Private/member token
 // feeds are excluded automatically. Nothing publishes until a
 // destination is configured and enabled. Auto-save never toasts;
 // the status line in Settings -> Your Data reports the result.
@@ -3680,9 +3689,7 @@ function publicOpml() {
 }
 
 function anyAutoSaveEnabled() {
-  return Boolean(autoSaveOpml.worker.enabled
-    || autoSaveOpml.github.enabled || autoSaveOpml.gist.enabled
-    || autoSaveOpml.local.enabled);
+  return Boolean(autoSaveOpml.gist.enabled || autoSaveOpml.local.enabled);
 }
 
 const opmlAutoSaveDebounced = createDebounced(() => {
@@ -3701,57 +3708,6 @@ function setAutoSaveStatus(status) {
   const el = document.querySelector('[data-opml-autosave-status]');
   if (el) el.textContent = status;
 }
-
-async function publishToWorker(opmlText) {
-  const { url, secret } = autoSaveOpml.worker;
-  const validation = validateOpmlUrl(url);
-  if (!validation.ok) throw new Error(`Worker publish URL: ${validation.error}`);
-  if (!secret) throw new Error('Worker secret is not set.');
-  const res = await fetch(validation.url, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'text/x-opml; charset=utf-8', 'X-Proxy-Key': secret },
-    body: opmlText,
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  });
-  if (!res.ok) throw new Error(`Worker returned HTTP ${res.status}.`);
-  return 'Cloudflare Worker';
-}
-
-async function publishToGithub(opmlText) {
-  const { owner, repo, path, token } = autoSaveOpml.github;
-  if (!owner.trim() || !repo.trim() || !token) {
-    throw new Error('GitHub owner, repo and token are required.');
-  }
-  const url = githubContentsUrl(owner, repo, path || 'subscriptions.opml');
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
-  const put = async () => {
-    let sha = '';
-    const getRes = await fetch(url, { headers, credentials: 'omit', referrerPolicy: 'no-referrer' });
-    if (getRes.ok) {
-      const data = await getRes.json().catch(() => null);
-      sha = data?.sha || '';
-    } else if (getRes.status !== 404) {
-      throw new Error(`GitHub returned HTTP ${getRes.status} reading the current file.`);
-    }
-    return fetch(url, {
-      method: 'PUT',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(githubPublishPayload(opmlText, sha)),
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-    });
-  };
-  let res = await put();
-  if (res.status === 409) res = await put(); // sha raced another commit: retry once
-  if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status} publishing the OPML file.`);
-  return 'GitHub';
-}
-
 
 async function publishToGist(opmlText) {
   const { token, gistId } = autoSaveOpml.gist;
@@ -3820,10 +3776,8 @@ let opmlPublishRunning = false;
 async function publishOpml({ manual = false } = {}) {
   if (opmlPublishRunning) return;
   const destinations = [];
-  if (autoSaveOpml.worker.enabled) destinations.push(['worker', () => publishToWorker(opmlText)]);
-  if (autoSaveOpml.github.enabled) destinations.push(['github', () => publishToGithub(opmlText)]);
-  if (autoSaveOpml.gist.enabled) destinations.push(['gist', () => publishToGist(opmlText)]);
   if (autoSaveOpml.local.enabled) destinations.push(['local', () => publishToLocalFile(opmlText, { manual })]);
+  if (autoSaveOpml.gist.enabled) destinations.push(['gist', () => publishToGist(opmlText)]);
   if (!destinations.length) {
     if (manual) toast('No auto-save destination is enabled yet. Configure one below, then enable it.', 6000);
     return;
@@ -3857,70 +3811,70 @@ async function publishOpml({ manual = false } = {}) {
 
 function autoSaveOpmlHtml() {
   const { publicSubs, privateCount } = publicOpml();
-  const gh = autoSaveOpml.github;
-  const urls = githubPublicUrls(gh.owner, gh.repo, gh.path || 'subscriptions.opml');
   const localSupported = localFileSupported();
   const previewTitles = publicSubs.slice(0, 10).map((s) => s.title).join(', ');
+  const gistUrls = autoSaveOpml.gist.gistId
+    ? githubGistUrls(autoSaveOpml.gist.gistId, autoSaveOpml.gist.owner) : null;
   return `
     <h3>Auto-save OPML</h3>
-    <p class="muted small">Publish a public OPML feed of your subscriptions and keep it
-      current automatically when subscriptions change. Only public feeds are
-      published — <strong>${publicSubs.length} public show${publicSubs.length === 1 ? '' : 's'}</strong>
-      would be included, <strong>${privateCount} private/member feed${privateCount === 1 ? '' : 's'} excluded</strong>
-      automatically, so token addresses never leave this device. Nothing publishes
-      until you configure a destination and enable it.</p>
+    <p class="muted small">Keep an OPML file of your subscriptions up to date
+      automatically when subscriptions change. Only public feeds are written —
+      <strong>${publicSubs.length} public show${publicSubs.length === 1 ? '' : 's'}</strong>
+      included, <strong>${privateCount} private/member feed${privateCount === 1 ? '' : 's'} excluded</strong>
+      automatically, so token addresses never leave this device. Nothing is
+      written until you enable a destination below.</p>
     ${publicSubs.length ? `<details class="trim-disclosure settings-disclosure" data-disclosure-key="opml-publish-preview">
-      <summary>Preview what will be published</summary>
+      <summary>Preview what will be saved</summary>
       <p class="muted small">${esc(previewTitles)}${publicSubs.length > 10 ? `, and ${publicSubs.length - 10} more` : ''}.</p>
     </details>` : ''}
     <p class="muted small" role="status" data-opml-autosave-status>${esc(autoSaveOpml.lastStatus
       || (autoSaveOpml.lastSavedAt ? `Last saved ${new Date(autoSaveOpml.lastSavedAt).toLocaleString()}.` : 'Not saved yet.'))}</p>
 
     <fieldset class="opml-preview">
-      <legend>GitHub — public OPML feed</legend>
-      <p class="muted small">Regularly update a public OPML file in a GitHub repo, so anyone
-        (or any agent) can poll your subscriptions at a stable URL. Use a public repo and a
-        fine-grained token scoped to that repo only, Contents read/write. The token stays on
-        this device and is excluded from backups.</p>
-      <div class="field">
-        <label for="ghOwnerInput">GitHub owner</label>
-        <input type="text" id="ghOwnerInput" name="ghOwner" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(gh.owner)}">
+      <legend>Local file (standard)</legend>
+      ${localSupported ? `
+      <p class="muted small">Choose an OPML file on this computer and Podcaster
+        rewrites it whenever subscriptions change
+        ${autoSaveOpml.local.fileName ? `(currently <strong>${esc(autoSaveOpml.local.fileName)}</strong>)` : ''}.
+        Put it in a synced folder (iCloud Drive, Dropbox, …) or anywhere another
+        tool or agent can pick it up. The browser may ask again for permission
+        after a restart; Save now re-grants it.</p>
+      <div class="actions">
+        <button class="btn" type="button" data-action="choose-opml-file">Choose OPML file…</button>
       </div>
       <div class="field">
-        <label for="ghRepoInput">Repository</label>
-        <input type="text" id="ghRepoInput" name="ghRepo" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(gh.repo)}">
-      </div>
-      <div class="field">
-        <label for="ghPathInput">File path</label>
-        <input type="text" id="ghPathInput" name="ghPath" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(gh.path || 'subscriptions.opml')}">
-      </div>
-      <div class="field">
-        <label for="ghTokenInput">Fine-grained token</label>
-        <input type="password" id="ghTokenInput" name="ghToken" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(gh.token)}">
-      </div>
-      <div class="field">
-        <label><input type="checkbox" id="ghEnabledInput" ${gh.enabled ? 'checked' : ''}>
-          Publish to GitHub automatically</label>
-      </div>
-      ${urls.rawUrl && (gh.owner || gh.repo) ? `
-      <p class="muted small">Your public OPML feed:<br>
-        <a href="${esc(urls.rawUrl)}" target="_blank" rel="noopener noreferrer">${esc(urls.rawUrl)}</a>
-        <button class="btn small" type="button" data-action="copy-opml-url" data-url="${esc(urls.rawUrl)}">Copy</button><br>
-        File page: <a href="${esc(urls.blobUrl)}" target="_blank" rel="noopener noreferrer">${esc(urls.blobUrl)}</a>
-        ${urls.pagesUrl ? `<br>GitHub Pages: <a href="${esc(urls.pagesUrl)}" target="_blank" rel="noopener noreferrer">${esc(urls.pagesUrl)}</a>` : ''}
-      </p>` : ''}
+        <label><input type="checkbox" id="localEnabledInput" ${autoSaveOpml.local.enabled ? 'checked' : ''}>
+          Auto-save to local file</label>
+      </div>` : `
+      <p class="muted small">Automatic local-file saving needs the File System
+        Access API (desktop Chrome or Edge). This browser does not support it —
+        Safari and iOS included — so use <strong>Export OPML</strong> above
+        whenever you want a copy (the share sheet can save it to Files or
+        another app), or publish to a Gist below.</p>
+      <div class="actions">
+        <button class="btn" type="button" data-action="export-opml">Export OPML now</button>
+      </div>`}
     </fieldset>
 
-
-    <fieldset class="opml-preview">
-      <legend>GitHub Gist — public OPML feed</legend>
-      <p class="muted small">Publish to a public Gist that stays updated. Leave the Gist ID
-        blank and the app creates a public Gist on first save, then keeps updating it.
-        This needs a <strong>classic</strong> token with only the <code>gist</code> scope —
-        fine-grained tokens cannot access Gists. The token stays on this device and is
-        excluded from backups.</p>
+    <details class="trim-disclosure settings-disclosure" data-disclosure-key="opml-gist-publish">
+      <summary>Advanced · Publish OPML to a GitHub Gist · <span class="muted">${autoSaveOpml.gist.enabled ? 'on' : 'off'}</span></summary>
+      <p class="muted small">Publish your public subscriptions as a public Gist
+        that stays updated, so anyone (or any agent) can poll the raw OPML URL.
+        Setup takes a minute:</p>
+      <ol class="muted small">
+        <li>On GitHub, go to <strong>Settings → Developer settings → Personal
+          access tokens → Tokens (classic) → Generate new token (classic)</strong>.</li>
+        <li>Give it a name (e.g. “Podcaster OPML”), pick an expiration, and tick
+          <strong>only</strong> the <code>gist</code> scope. Generate and copy the token.
+          (Fine-grained tokens cannot access Gists.)</li>
+        <li>Paste the token below, tick <strong>Publish to Gist automatically</strong>,
+          and save. Podcaster creates the public Gist on first save and keeps
+          updating it; the Gist and raw URLs then appear here with Copy buttons.</li>
+      </ol>
+      <p class="muted small">Already have a Gist you want updated? Paste its ID
+        too. The token stays on this device and is excluded from backups.</p>
       <div class="field">
-        <label for="gistTokenInput">Classic token (gist scope)</label>
+        <label for="gistTokenInput">Classic token (gist scope only)</label>
         <input type="password" id="gistTokenInput" name="gistToken" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(autoSaveOpml.gist.token)}">
       </div>
       <div class="field">
@@ -3932,53 +3886,14 @@ function autoSaveOpmlHtml() {
         <label><input type="checkbox" id="gistEnabledInput" ${autoSaveOpml.gist.enabled ? 'checked' : ''}>
           Publish to Gist automatically</label>
       </div>
-      ${autoSaveOpml.gist.gistId ? (() => { const g = githubGistUrls(autoSaveOpml.gist.gistId, autoSaveOpml.gist.owner); return `
+      ${gistUrls ? `
       <p class="muted small">Your public OPML Gist:<br>
-        <a href="${esc(g.gistUrl)}" target="_blank" rel="noopener noreferrer">${esc(g.gistUrl)}</a>
-        <button class="btn small" type="button" data-action="copy-opml-url" data-url="${esc(g.gistUrl)}">Copy</button><br>
-        Raw OPML: <a href="${esc(g.rawUrl)}" target="_blank" rel="noopener noreferrer">${esc(g.rawUrl)}</a>
-        <button class="btn small" type="button" data-action="copy-opml-url" data-url="${esc(g.rawUrl)}">Copy</button>
-      </p>`; })() : ''}
-    </fieldset>
-
-    <fieldset class="opml-preview">
-      <legend>Cloudflare Worker</legend>
-      <p class="muted small">Publish to your own Worker's <code>/opml</code> endpoint
-        (KV-backed; setup in the README). Anyone can read the published OPML;
-        your secret gates writes. Secret stays on this device, excluded from backups.</p>
-      <div class="field">
-        <label for="workerPublishUrlInput">Publish URL</label>
-        <input type="url" id="workerPublishUrlInput" name="workerPublishUrl" inputmode="url"
-          placeholder="https://my-proxy.example.workers.dev/opml"
-          autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(autoSaveOpml.worker.url)}">
-      </div>
-      <div class="field">
-        <label for="workerPublishSecretInput">Worker secret</label>
-        <input type="password" id="workerPublishSecretInput" name="workerPublishSecret" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(autoSaveOpml.worker.secret)}">
-      </div>
-      <div class="field">
-        <label><input type="checkbox" id="workerEnabledInput" ${autoSaveOpml.worker.enabled ? 'checked' : ''}>
-          Publish to Worker automatically</label>
-      </div>
-    </fieldset>
-
-    <fieldset class="opml-preview">
-      <legend>Local file</legend>
-      ${localSupported ? `
-      <p class="muted small">Keep an OPML file on this computer updated
-        ${autoSaveOpml.local.fileName ? `(currently <strong>${esc(autoSaveOpml.local.fileName)}</strong>)` : ''}.
-        The browser may ask again for permission after a restart; Save now re-grants it.</p>
-      <div class="actions">
-        <button class="btn" type="button" data-action="choose-opml-file">Choose OPML file…</button>
-      </div>
-      <div class="field">
-        <label><input type="checkbox" id="localEnabledInput" ${autoSaveOpml.local.enabled ? 'checked' : ''}>
-          Auto-save to local file</label>
-      </div>` : `
-      <p class="muted small">Local file auto-save needs the File System Access API
-        (desktop Chrome or Edge). This browser does not support it — Safari and
-        iOS included — so use GitHub or the Worker here, or Export OPML manually.</p>`}
-    </fieldset>
+        <a href="${esc(gistUrls.gistUrl)}" target="_blank" rel="noopener noreferrer">${esc(gistUrls.gistUrl)}</a>
+        <button class="btn small" type="button" data-action="copy-opml-url" data-url="${esc(gistUrls.gistUrl)}">Copy</button><br>
+        Raw OPML: <a href="${esc(gistUrls.rawUrl)}" target="_blank" rel="noopener noreferrer">${esc(gistUrls.rawUrl)}</a>
+        <button class="btn small" type="button" data-action="copy-opml-url" data-url="${esc(gistUrls.rawUrl)}">Copy</button>
+      </p>` : ''}
+    </details>
 
     <div class="actions">
       <button class="btn primary" type="button" data-action="save-autosave-opml">Save auto-save settings</button>
@@ -4562,6 +4477,12 @@ function render() {
     }
   }
   initSwipeRows();
+  if (route.name === 'episode' && episodeState.focusNotes) {
+    // Opened from the player: land on the show notes directly, no
+    // extra tap. Mini-player stays visible below for context.
+    document.getElementById('showNotesHeading')
+      ?.scrollIntoView({ block: 'start' });
+  }
   if (route.name === 'settings') refreshStorageStatus().catch(() => {});
   updatePlayerUi();
   syncRefreshUi();
@@ -4732,29 +4653,17 @@ async function handleAction(action, el) {
     }
     case 'save-autosave-opml': {
       const wasEnabled = anyAutoSaveEnabled();
-      autoSaveOpml.github = {
-        enabled: Boolean($('#ghEnabledInput')?.checked),
-        owner: $('#ghOwnerInput')?.value.trim() || '',
-        repo: $('#ghRepoInput')?.value.trim() || '',
-        path: $('#ghPathInput')?.value.trim() || 'subscriptions.opml',
-        token: $('#ghTokenInput')?.value.trim() || '',
-      };
       autoSaveOpml.gist = {
         ...autoSaveOpml.gist,
         enabled: Boolean($('#gistEnabledInput')?.checked),
         token: $('#gistTokenInput')?.value.trim() || '',
         gistId: $('#gistIdInput')?.value.trim() || '',
       };
-      autoSaveOpml.worker = {
-        enabled: Boolean($('#workerEnabledInput')?.checked),
-        url: $('#workerPublishUrlInput')?.value.trim() || '',
-        secret: $('#workerPublishSecretInput')?.value.trim() || '',
-      };
       if ($('#localEnabledInput')) {
         autoSaveOpml.local.enabled = Boolean($('#localEnabledInput').checked);
       }
       saveAutoSaveOpml();
-      toast('Auto-save OPML settings saved on this device. Secrets are excluded from backups.');
+      toast('Auto-save OPML settings saved on this device. The Gist token is excluded from backups.');
       render();
       // First enable publishes right away so the public feed exists.
       if (anyAutoSaveEnabled() && (!wasEnabled
@@ -5291,21 +5200,32 @@ document.addEventListener('keydown', (e) => {
   if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
-$('#miniInfo').addEventListener('click', () => {
+// Mini-player artwork opens the full player sheet; the title opens
+// the episode page straight at its show notes.
+$('#miniExpand').addEventListener('click', () => {
   setSheetOpen(true);
   renderQueue();
   updatePlayerUi();
 });
+function openCurrentEpisodeNotes() {
+  if (!current || current.ep.live) {
+    // Live streams have no episode notes; open the player instead.
+    setSheetOpen(true);
+    renderQueue();
+    updatePlayerUi();
+    return;
+  }
+  setSheetOpen(false);
+  openEpisode(current.ep, current.show, { focusNotes: true });
+}
+$('#miniInfo').addEventListener('click', openCurrentEpisodeNotes);
+$('#sheetEpisodeBtn').addEventListener('click', openCurrentEpisodeNotes);
 $('#sheetClose').addEventListener('click', () => setSheetOpen(false));
 $('#sheetQueueBtn').addEventListener('click', () => {
   $('#queueBox').classList.toggle('hidden');
   renderQueue();
 });
-$('#sheetNotesBtn').addEventListener('click', () => {
-  if (!current || current.ep.live) return;
-  setSheetOpen(false);
-  openEpisode(current.ep, current.show);
-});
+$('#sheetNotesBtn').addEventListener('click', openCurrentEpisodeNotes);
 $('#sheetDownloadBtn').addEventListener('click', () => {
   if (current && !current.ep.live && !downloadedKeys.has(episodeKey(current.ep))) downloadEpisode(current.ep, current.show);
 });

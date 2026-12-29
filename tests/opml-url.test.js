@@ -5,11 +5,9 @@ import {
   parseOPMLDocument, buildOpmlPreviewRows, dedupeOpmlEntries,
   normalizeFollowedOpmlLists, mergeFollowedOpmlLists,
   splitPublicSubscriptions, opmlPublishSignature, generateOPML,
-  githubContentsUrl, githubPublishPayload, githubPublicUrls,
   githubGistPayload, githubGistUrls, OPML_PREVIEW_LIMIT,
 } from '../opml.js';
 import { fetchFeedText, isPrivateFeedUrl, createDebounced } from '../util.js';
-import worker from '../examples/cloudflare-worker.js';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
@@ -157,29 +155,6 @@ test('createDebounced is trailing-edge and cancellable', () => {
   assert.equal(debounced.pending(), false);
 });
 
-test('GitHub contents URL, payload, and public URLs', () => {
-  assert.equal(
-    githubContentsUrl('sc137', 'subs', 'subscriptions.opml'),
-    'https://api.github.com/repos/sc137/subs/contents/subscriptions.opml');
-  assert.equal(
-    githubContentsUrl('sc137', 'sc137.github.io', 'feeds/my subs.opml'),
-    'https://api.github.com/repos/sc137/sc137.github.io/contents/feeds/my%20subs.opml');
-  const payload = githubPublishPayload('<opml>caf\u00e9</opml>', 'abc123');
-  assert.equal(payload.message, 'Update subscriptions.opml');
-  assert.equal(payload.sha, 'abc123');
-  assert.equal(Buffer.from(payload.content, 'base64').toString('utf8'), '<opml>caf\u00e9</opml>');
-  assert.equal(githubPublishPayload('<opml/>').sha, undefined);
-
-  const urls = githubPublicUrls('sc137', 'subs', 'subscriptions.opml');
-  assert.equal(urls.rawUrl,
-    'https://raw.githubusercontent.com/sc137/subs/HEAD/subscriptions.opml');
-  assert.equal(urls.blobUrl,
-    'https://github.com/sc137/subs/blob/HEAD/subscriptions.opml');
-  assert.equal(urls.pagesUrl, ''); // not guessed for non-Pages repos
-  assert.equal(githubPublicUrls('sc137', 'sc137.github.io', 'subscriptions.opml').pagesUrl,
-    'https://sc137.github.io/subscriptions.opml');
-});
-
 test('Gist payload and public URLs', () => {
   const create = githubGistPayload('<opml/>', { create: true });
   assert.equal(create.public, true);
@@ -223,49 +198,10 @@ test('fetchFeedText enforces maxBytes and decodes declared charset', async () =>
   assert.equal(calls, 1); // authoritative: no proxy retry
 });
 
-test('worker /opml: public GET, secret PUT, KV required', async () => {
-  const store = new Map();
-  const env = {
-    PROXY_SECRET: 's3cret',
-    OPML_KV: {
-      get: async (k) => store.get(k) ?? null,
-      put: async (k, v) => { store.set(k, v); },
-    },
-  };
-  const base = 'https://proxy.example.workers.dev';
-  // Not configured without KV.
-  let res = await worker.fetch(new Request(`${base}/opml`), { PROXY_SECRET: 's3cret' });
-  assert.equal(res.status, 501);
-  // Nothing published yet.
-  res = await worker.fetch(new Request(`${base}/opml`), env);
-  assert.equal(res.status, 404);
-  // PUT without secret refused.
-  res = await worker.fetch(new Request(`${base}/opml`, {
-    method: 'PUT', body: '<opml></opml>',
-  }), env);
-  assert.equal(res.status, 401);
-  // PUT with header secret stores; non-OPML refused.
-  res = await worker.fetch(new Request(`${base}/opml`, {
-    method: 'PUT', headers: { 'X-Proxy-Key': 's3cret' }, body: 'not opml',
-  }), env);
-  assert.equal(res.status, 400);
-  res = await worker.fetch(new Request(`${base}/opml`, {
-    method: 'PUT', headers: { 'X-Proxy-Key': 's3cret' },
-    body: '<opml version="2.0"><body/></opml>',
-  }), env);
-  assert.equal(res.status, 200);
-  // Secret-path PUT also works.
-  res = await worker.fetch(new Request(`${base}/s3cret/opml`, {
-    method: 'PUT', body: '<opml version="2.0"><body/></opml>',
-  }), env);
-  assert.equal(res.status, 200);
-  // Public GET with CORS * and cache headers.
-  res = await worker.fetch(new Request(`${base}/opml`), env);
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.match(res.headers.get('Content-Type'), /text\/x-opml/);
-  assert.match(res.headers.get('Cache-Control'), /public/);
-  assert.match(await res.text(), /<opml/);
+test('worker sample is proxy-only (no OPML publishing)', () => {
+  const workerSrc = read('examples/cloudflare-worker.js');
+  assert.doesNotMatch(workerSrc, /OPML_KV|handleOpml/);
+  assert.match(workerSrc, /PROXY_SECRET/);
 });
 
 test('app wiring: preview UI, followed lists, backup, erase, secrets excluded', () => {
@@ -284,8 +220,12 @@ test('app wiring: preview UI, followed lists, backup, erase, secrets excluded', 
   assert.match(app, /createDebounced/);
   assert.match(app, /5000/);
   assert.match(app, /splitPublicSubscriptions\(subscriptions, isPrivateFeedUrl\)/);
-  assert.match(app, /GitHub — public OPML feed/);
-  assert.match(app, /GitHub Gist — public OPML feed/);
+  assert.match(app, /Local file \(standard\)/);
+  assert.match(app, /Advanced · Publish OPML to a GitHub Gist/);
+  assert.match(app, /Tokens \(classic\)/);
+  // Removed destinations stay removed, incl. orphaned config cleanup.
+  assert.doesNotMatch(app, /publishToGithub|publishToWorker|ghOwnerInput|workerPublishUrlInput/);
+  assert.match(app, /orphaned worker\/github config/);
   assert.match(app, /Fine-grained tokens cannot access Gists/);
   assert.match(app, /data-action="copy-opml-url"/);
   assert.match(app, /showSaveFilePicker/);
@@ -297,8 +237,22 @@ test('README documents OPML URL import and publishing', () => {
   const readme = read('README.md');
   assert.match(readme, /Import OPML from URL/);
   assert.match(readme, /## Publishing your subscriptions \(OPML\)/);
-  assert.match(readme, /OPML_KV/);
-  assert.match(readme, /fine-grained token/i);
+  assert.match(readme, /Local file \(standard\)/);
+  assert.match(readme, /Advanced: publish to a GitHub Gist/);
+  assert.doesNotMatch(readme, /OPML_KV|GitHub repo \(public OPML feed\)/);
   assert.match(readme, /gist` scope/);
   assert.doesNotMatch(readme, /Beyond the Headlines/);
+});
+
+test('player tap opens episode show notes directly', () => {
+  const app = read('app.js');
+  const html = read('index.html');
+  assert.match(html, /id="miniInfo"[^>]*aria-label="Open episode show notes"/);
+  assert.match(html, /id="miniExpand"[^>]*aria-label="Open player"/);
+  assert.match(html, /id="sheetEpisodeBtn"/);
+  assert.match(app, /\$\('#miniInfo'\)\.addEventListener\('click', openCurrentEpisodeNotes\)/);
+  assert.match(app, /\$\('#sheetEpisodeBtn'\)\.addEventListener\('click', openCurrentEpisodeNotes\)/);
+  assert.match(app, /openEpisode\(current\.ep, current\.show, \{ focusNotes: true \}\)/);
+  assert.match(app, /id="showNotesHeading"/);
+  assert.match(app, /scrollIntoView/);
 });

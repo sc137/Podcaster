@@ -80,8 +80,10 @@ setTimeout(function () {
 </nav>
 
 <section id="miniPlayer" class="mini hidden" aria-label="Now playing">
-  <img id="miniArt" alt="" width="48" height="48" decoding="async">
-  <button id="miniInfo" class="mini-info">
+  <button id="miniExpand" class="mini-art-btn" aria-label="Open player">
+    <img id="miniArt" alt="" width="48" height="48" decoding="async">
+  </button>
+  <button id="miniInfo" class="mini-info" aria-label="Open episode show notes">
     <span id="miniTitle" class="mini-title"></span>
     <span id="miniShow" class="mini-show"></span>
     <span class="mini-progress"><span id="miniProgressBar"></span></span>
@@ -98,8 +100,10 @@ setTimeout(function () {
     <button id="sheetQueueBtn" class="iconbtn" aria-label="Queue">&#9776;</button>
   </div>
   <div class="sheet-body">
-    <img id="sheetArt" alt="" width="260" height="260" decoding="async">
-    <h2 id="sheetTitle"></h2>
+    <button id="sheetEpisodeBtn" class="sheet-episode-btn" aria-label="Open episode show notes">
+      <img id="sheetArt" alt="" width="260" height="260" decoding="async">
+      <span id="sheetTitle" class="sheet-title"></span>
+    </button>
     <p><span id="sheetLive" class="badge live-badge hidden">● LIVE</span></p>
     <p id="sheetMeta" class="muted"></p>
     <div class="seekwrap" id="seekWrap">

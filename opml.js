@@ -370,54 +370,6 @@ export function opmlPublishSignature(publicSubs) {
     .join('\u0002');
 }
 
-/** UTF-8 safe base64 for the GitHub contents API. */
-export function base64EncodeUtf8(text) {
-  const bytes = new TextEncoder().encode(String(text ?? ''));
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-export function githubContentsUrl(owner, repo, path) {
-  const cleanPath = String(path || '').trim().replace(/^\/+/, '');
-  return 'https://api.github.com/repos/'
-    + `${encodeURIComponent(String(owner || '').trim())}/`
-    + `${encodeURIComponent(String(repo || '').trim())}/contents/`
-    + cleanPath.split('/').map(encodeURIComponent).join('/');
-}
-
-export function githubPublishPayload(opmlText, sha) {
-  const payload = {
-    message: 'Update subscriptions.opml',
-    content: base64EncodeUtf8(opmlText),
-  };
-  if (sha) payload.sha = sha;
-  return payload;
-}
-
-/**
- * Public URLs for a GitHub-published OPML file: the raw URL anyone
- * (or any agent) can poll, the github.com file page, and the GitHub
- * Pages URL when the repo is the owner's <owner>.github.io site.
- * Pages on other repos cannot be detected reliably from here, so no
- * Pages URL is guessed for them.
- */
-export function githubPublicUrls(owner, repo, path) {
-  const o = String(owner || '').trim();
-  const r = String(repo || '').trim();
-  const cleanPath = String(path || '').trim().replace(/^\/+/, '') || 'subscriptions.opml';
-  if (!o || !r) return { rawUrl: '', blobUrl: '', pagesUrl: '' };
-  const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
-  return {
-    rawUrl: `https://raw.githubusercontent.com/${encodeURIComponent(o)}/${encodeURIComponent(r)}/HEAD/${encodedPath}`,
-    blobUrl: `https://github.com/${encodeURIComponent(o)}/${encodeURIComponent(r)}/blob/HEAD/${encodedPath}`,
-    pagesUrl: r.toLowerCase() === `${o.toLowerCase()}.github.io`
-      ? `https://${o.toLowerCase()}.github.io/${encodedPath}` : '',
-  };
-}
-
 // GitHub Gist publishing. Fine-grained tokens cannot access Gists;
 // this needs a classic token with only the `gist` scope.
 export function githubGistPayload(opmlText, { create = false } = {}) {

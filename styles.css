@@ -284,7 +284,10 @@ select { font: inherit; padding: 8px; min-height: 44px; border-radius: 10px; bor
   background: rgba(255,255,255,0.97); backdrop-filter: blur(8px);
   border-top: 1px solid var(--border); padding: 8px 10px; height: var(--mini-h);
 }
-.mini img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--surface-2); }
+.mini img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--surface-2); display: block; }
+.mini-art-btn { border: 0; background: transparent; padding: 0; cursor: pointer; flex: none; border-radius: 8px; }
+.sheet-episode-btn { border: 0; background: transparent; padding: 0; cursor: pointer; font: inherit; color: inherit; display: block; margin: 0 auto; text-align: center; }
+.sheet-title { display: block; font-size: 1.35rem; font-weight: 700; line-height: 1.25; margin: 12px 0 4px; }
 .mini-info { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; color: inherit; padding: 0; }
 .mini-title { display: block; font-weight: 600; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-show { display: block; color: var(--muted); font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

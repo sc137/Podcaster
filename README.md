@@ -197,68 +197,49 @@ of your subscriptions.
 
 ## Publishing your subscriptions (OPML)
 
-Podcaster can keep a **public OPML feed** of your subscriptions up to
-date automatically — the same kind of published list Import OPML from
-URL reads. Other people (or their agents) poll the URL on their own
-schedule and preview/import what's new; there is no server of ours in
-the middle and nothing pushes. Settings → Your Data → **Auto-save
-OPML** configures it:
+Podcaster can keep an OPML file of your subscriptions up to date
+automatically — the same kind of published list Import OPML from URL
+reads. Settings → Your Data → **Auto-save OPML** configures it:
 
-- Only **public feeds are published**. Private/member token feeds are
+- Only **public feeds are written**. Private/member token feeds are
   excluded automatically, and the settings show the counts ("N public
-  shows would be included, M private/member feeds excluded") plus a
-  preview before you enable anything.
-- Publishing happens a few seconds after subscriptions change (and on
-  **Save now**), only to destinations you configured **and** enabled.
-  A status line reports the last result; auto-save never pops up
-  messages.
-- Secrets (tokens, Worker secret) stay on this device, masked in
-  Settings, excluded from JSON backups, and erased with Erase all
-  local data.
+  shows included, M private/member feeds excluded") plus a preview
+  before you enable anything.
+- Saving happens a few seconds after subscriptions change (and on
+  **Save now**), only to destinations you enabled. A status line
+  reports the last result; auto-save never pops up messages.
 
-### GitHub repo (public OPML feed)
-
-1. Create a **public** GitHub repository, e.g. `subscriptions`.
-2. Create a **fine-grained token** (GitHub → Settings → Developer
-   settings → Fine-grained tokens) scoped to **that repository only**,
-   with **Contents: read and write** and nothing else.
-3. In Podcaster, enter owner, repository, file path (default
-   `subscriptions.opml`), and the token; enable **Publish to GitHub
-   automatically** and save. The first save creates the file (commit
-   message "Update subscriptions.opml"); later changes update it.
-4. Settings then shows your public URLs with a Copy button: the raw
-   file (`https://raw.githubusercontent.com/<owner>/<repo>/HEAD/subscriptions.opml`)
-   — the one anyone or any agent can poll — and the github.com file
-   page. If the repo is your `<owner>.github.io` site, the GitHub
-   Pages URL is shown too.
-
-### GitHub Gist
-
-Leave the Gist ID blank and Podcaster creates a **public Gist** on
-first save, then keeps updating its `subscriptions.opml` file; or paste
-an existing Gist ID to update that one. Gists need a **classic token
-with only the `gist` scope** — fine-grained tokens cannot access
-Gists. Settings shows the Gist URL and the raw OPML URL with Copy
-buttons once an ID is known.
-
-### Your Cloudflare Worker
-
-The sample Worker can also serve your OPML. In the Cloudflare
-dashboard, create a **KV namespace** and bind it to your Worker as
-**`OPML_KV`** (Worker → Settings → Bindings → KV namespace), then
-re-paste the current `examples/cloudflare-worker.js` and redeploy.
-In Podcaster, set the publish URL to
-`https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/opml` and the secret to
-your `PROXY_SECRET`, then enable and save. Writes require the secret;
-`GET /opml` is public with CORS open, so any browser app can read it.
-
-### Local file (desktop Chrome/Edge)
+### Local file (standard)
 
 Choose an OPML file on your computer and Podcaster rewrites it when
-subscriptions change (File System Access API). The browser may ask
-again for permission after a restart — **Save now** re-grants it.
-Safari and iOS don't support this; use GitHub, Gist, or the Worker
-there.
+subscriptions change (File System Access API, desktop Chrome/Edge).
+Put it in a synced folder or anywhere another tool or agent can pick
+it up and publish it further. The browser may ask again for
+permission after a restart — **Save now** re-grants it. Safari and
+iOS don't support automatic local-file saving; there, use **Export
+OPML** whenever you want a copy (the share sheet can save it to
+Files or another app), or publish to a Gist below.
+
+### Advanced: publish to a GitHub Gist
+
+For a public OPML feed anyone (or any agent) can poll, Podcaster can
+keep a **public Gist** updated. Setup:
+
+1. On GitHub, go to **Settings → Developer settings → Personal access
+   tokens → Tokens (classic) → Generate new token (classic)**.
+2. Name it (e.g. "Podcaster OPML"), pick an expiration, and tick
+   **only** the `gist` scope. Generate and copy the token.
+   (Fine-grained tokens cannot access Gists.)
+3. In Podcaster, open Settings → Your Data → Auto-save OPML →
+   **Advanced · Publish OPML to a GitHub Gist**, paste the token, tick
+   **Publish to Gist automatically**, and save. Podcaster creates the
+   public Gist on first save and keeps updating its
+   `subscriptions.opml` file; the Gist URL and raw OPML URL then
+   appear in Settings with Copy buttons. To update a Gist you already
+   have, paste its ID as well.
+
+The token stays on this device, masked in Settings, excluded from
+JSON backups, and erased with Erase all local data.
 
 ## Private (member) feeds
 

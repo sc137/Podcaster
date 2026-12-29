@@ -17,13 +17,7 @@
 //   4. Optional: narrow ALLOWED_HOSTS below to specific feed hosts.
 //      By default it is empty, which allows any public HTTPS host —
 //      the secret is the gate. Narrow it if you only use a few hosts.
-//   5. Optional OPML publishing: create a KV namespace and bind it
-//      to this Worker as OPML_KV (Settings -> Bindings -> KV
-//      namespace). Podcaster can then PUT your public subscriptions
-//      OPML to /opml (secret required) and anyone can GET /opml.
-//      Without the binding, /opml returns 501 and the proxy still
-//      works exactly as before.
-//   6. In Podcaster: Settings -> Advanced -> Feed proxy URL, paste
+//   5. In Podcaster: Settings -> Advanced -> Feed proxy URL, paste
 //        https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/PROXY_SECRET/?url={url}
 //      replacing PROXY_SECRET with the secret value, then Test + Save.
 //
@@ -69,17 +63,17 @@ const MAX_REDIRECTS = 3;
 const MAX_CONTENT_LENGTH = 20_000_000; // refuse absurdly large "feeds"
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
-function corsHeaders(env, request, { methods = 'GET, OPTIONS', headers = 'Accept, X-Proxy-Key', originOverride = null } = {}) {
+function corsHeaders(env, request) {
   const allowedOrigin = env.ALLOWED_ORIGIN || 'https://sc137.github.io';
   const origin = request.headers.get('Origin') || '';
   // Reflect only the configured origin (or '*' if you deliberately
   // set ALLOWED_ORIGIN="*" — not recommended; the secret is then the
   // only thing between the internet and your proxy).
-  const acao = originOverride ?? (allowedOrigin === '*' ? '*' : (origin === allowedOrigin ? origin : allowedOrigin));
+  const acao = allowedOrigin === '*' ? '*' : (origin === allowedOrigin ? origin : allowedOrigin);
   return {
     'Access-Control-Allow-Origin': acao,
-    'Access-Control-Allow-Methods': methods,
-    'Access-Control-Allow-Headers': headers,
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Accept, X-Proxy-Key',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -159,85 +153,15 @@ function parseTarget(raw) {
 }
 
 
-const OPML_MAX_BYTES = 2_000_000;
-
-// Optional OPML publishing, backed by a KV namespace bound as
-// OPML_KV. PUT /opml (or /PROXY_SECRET/opml) stores the OPML the app
-// publishes — public feeds only; the app excludes private/member
-// token feeds before sending. GET /opml serves it to anyone with
-// CORS *, so other people and agents can poll it like any published
-// subscription list. The secret gates writes only.
-async function handleOpml(request, env, segments) {
-  const isSecretPath = segments.length === 2 && segments[1] === 'opml';
-  if (segments.length !== 1 && !isSecretPath) return null;
-  if (!env.OPML_KV) {
-    return jsonError(env, request, 501,
-      'OPML publishing is not configured (bind a KV namespace as OPML_KV).');
-  }
-  if (request.method === 'GET' && segments.length === 1) {
-    const stored = await env.OPML_KV.get('opml');
-    if (!stored) {
-      return jsonError(env, request, 404, 'No OPML has been published yet.');
-    }
-    return new Response(stored, {
-      status: 200,
-      headers: {
-        ...corsHeaders(env, request, { originOverride: '*' }),
-        'Content-Type': 'text/x-opml; charset=utf-8',
-        'Cache-Control': 'public, max-age=300',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    });
-  }
-  if (request.method === 'PUT') {
-    if (!env.PROXY_SECRET) {
-      return jsonError(env, request, 500, 'Proxy is not configured (missing PROXY_SECRET).');
-    }
-    const headerKey = request.headers.get('X-Proxy-Key') || '';
-    const pathKey = isSecretPath ? segments[0] : '';
-    if (!secretMatches(headerKey, env.PROXY_SECRET)
-      && !secretMatches(pathKey, env.PROXY_SECRET)) {
-      return jsonError(env, request, 401, 'Unauthorized.');
-    }
-    const body = await request.text();
-    if (new TextEncoder().encode(body).byteLength > OPML_MAX_BYTES) {
-      return jsonError(env, request, 413, 'OPML body is too large.');
-    }
-    if (!/<\s*opml\b/i.test(body)) {
-      return jsonError(env, request, 400, 'Body is not an OPML document.');
-    }
-    await env.OPML_KV.put('opml', body, {
-      metadata: { updatedAt: new Date().toISOString() },
-    });
-    return new Response(JSON.stringify({ ok: true }), {
-      status: 200,
-      headers: {
-        ...corsHeaders(env, request, { methods: 'GET, PUT, OPTIONS', headers: 'Content-Type, X-Proxy-Key' }),
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    });
-  }
-  return jsonError(env, request, 405, 'Only GET and PUT are supported for /opml.');
-}
-
 export default {
   async fetch(request, env) {
     const requestUrl = new URL(request.url);
     const segments = requestUrl.pathname.split('/').filter(Boolean).map((segment) => {
       try { return decodeURIComponent(segment); } catch { return segment; }
     });
-    const isOpmlPath = segments.at(-1) === 'opml' && segments.length <= 2;
     if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        status: 204,
-        headers: isOpmlPath
-          ? corsHeaders(env, request, { methods: 'GET, PUT, OPTIONS', headers: 'Content-Type, X-Proxy-Key' })
-          : corsHeaders(env, request),
-      });
+      return new Response(null, { status: 204, headers: corsHeaders(env, request) });
     }
-    if (isOpmlPath) return handleOpml(request, env, segments);
     if (request.method !== 'GET') {
       return jsonError(env, request, 405, 'Only GET is supported.');
     }
