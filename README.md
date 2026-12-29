@@ -102,8 +102,11 @@ everyone.
   commutes, and no-signal listening. Downloads live in the app (not as
   MP3 files), show their size, and can be deleted per episode. The
   installed app itself also launches offline.
-- **Your subscriptions, your way** — OPML import/export, add a show by
-  pasting its RSS feed URL, and a JSON backup of your local data.
+- **Your subscriptions, your way** — OPML import/export (file or a
+  published OPML URL, with preview and follow-for-new-shows), add a show
+  by pasting its RSS feed URL, a JSON backup of your local data, and
+  optional auto-save publishing of a public OPML feed (GitHub, Gist,
+  your own Worker, or a local file).
 - **Readable on phones** — large type and generous touch targets
   (at least 44px on touch screens), and the layout follows your
   device's text-size setting where the browser supports it.
@@ -173,6 +176,16 @@ of your subscriptions.
 - **Try it out:** [`examples/sample.opml`](examples/sample.opml) contains
   four real tech shows you can import to see the player in action. The
   player itself starts with no subscriptions — your library is yours.
+- **Import OPML from URL:** Settings → Import OPML from URL fetches a
+  published subscription list (for example
+  <https://opml.feed.land/podcasts.opml>) and previews it — list title,
+  owner, show count, which shows you already have — with a checkbox per
+  show. Nothing subscribes until you tap Import selected. Importing a
+  list also follows it: Settings keeps the list with a **Check for new
+  shows** button that re-fetches it and previews only shows you have not
+  seen before and are not subscribed to. If the list's host does not
+  allow browsers to read it directly (many don't), your own feed proxy
+  (below) is tried after the direct fetch.
 - **One show at a time:** Settings → Add by RSS feed URL accepts any
   podcast feed address.
 - **Full backup:** Settings can also export/import a JSON backup of your
@@ -180,6 +193,72 @@ of your subscriptions.
   your Podcast Index key, and your feed proxy template are not
   included) — handy for moving between devices, since there is no
   account sync.
+
+
+## Publishing your subscriptions (OPML)
+
+Podcaster can keep a **public OPML feed** of your subscriptions up to
+date automatically — the same kind of published list Import OPML from
+URL reads. Other people (or their agents) poll the URL on their own
+schedule and preview/import what's new; there is no server of ours in
+the middle and nothing pushes. Settings → Your Data → **Auto-save
+OPML** configures it:
+
+- Only **public feeds are published**. Private/member token feeds are
+  excluded automatically, and the settings show the counts ("N public
+  shows would be included, M private/member feeds excluded") plus a
+  preview before you enable anything.
+- Publishing happens a few seconds after subscriptions change (and on
+  **Save now**), only to destinations you configured **and** enabled.
+  A status line reports the last result; auto-save never pops up
+  messages.
+- Secrets (tokens, Worker secret) stay on this device, masked in
+  Settings, excluded from JSON backups, and erased with Erase all
+  local data.
+
+### GitHub repo (public OPML feed)
+
+1. Create a **public** GitHub repository, e.g. `subscriptions`.
+2. Create a **fine-grained token** (GitHub → Settings → Developer
+   settings → Fine-grained tokens) scoped to **that repository only**,
+   with **Contents: read and write** and nothing else.
+3. In Podcaster, enter owner, repository, file path (default
+   `subscriptions.opml`), and the token; enable **Publish to GitHub
+   automatically** and save. The first save creates the file (commit
+   message "Update subscriptions.opml"); later changes update it.
+4. Settings then shows your public URLs with a Copy button: the raw
+   file (`https://raw.githubusercontent.com/<owner>/<repo>/HEAD/subscriptions.opml`)
+   — the one anyone or any agent can poll — and the github.com file
+   page. If the repo is your `<owner>.github.io` site, the GitHub
+   Pages URL is shown too.
+
+### GitHub Gist
+
+Leave the Gist ID blank and Podcaster creates a **public Gist** on
+first save, then keeps updating its `subscriptions.opml` file; or paste
+an existing Gist ID to update that one. Gists need a **classic token
+with only the `gist` scope** — fine-grained tokens cannot access
+Gists. Settings shows the Gist URL and the raw OPML URL with Copy
+buttons once an ID is known.
+
+### Your Cloudflare Worker
+
+The sample Worker can also serve your OPML. In the Cloudflare
+dashboard, create a **KV namespace** and bind it to your Worker as
+**`OPML_KV`** (Worker → Settings → Bindings → KV namespace), then
+re-paste the current `examples/cloudflare-worker.js` and redeploy.
+In Podcaster, set the publish URL to
+`https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/opml` and the secret to
+your `PROXY_SECRET`, then enable and save. Writes require the secret;
+`GET /opml` is public with CORS open, so any browser app can read it.
+
+### Local file (desktop Chrome/Edge)
+
+Choose an OPML file on your computer and Podcaster rewrites it when
+subscriptions change (File System Access API). The browser may ask
+again for permission after a restart — **Save now** re-grants it.
+Safari and iOS don't support this; use GitHub, Gist, or the Worker
+there.
 
 ## Private (member) feeds
 

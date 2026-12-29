@@ -685,3 +685,16 @@ body.live-playing .mini-progress > span { background: var(--accent); }
 .playbtn { display: inline-flex; align-items: center; justify-content: center; }
 .playbtn .play-icon { width: 24px; height: 24px; display: block; }
 .playbtn.huge .play-icon { width: 40px; height: 40px; }
+
+/* OPML import from URL: preview checklist + followed lists */
+.opml-preview { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin: 12px 0; min-width: 0; }
+.opml-preview legend { font-weight: 700; padding: 0 6px; }
+.opml-preview-list { margin-top: 10px; }
+.opml-preview-row {
+  display: flex; align-items: flex-start; gap: 10px; min-height: 44px;
+  padding: 8px 4px; border-top: 1px solid var(--border); cursor: pointer;
+}
+.opml-preview-row input[type="checkbox"] { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--accent); }
+.opml-preview-row .opml-preview-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.opml-preview-row .muted { display: block; overflow-wrap: anywhere; }
+.followed-opml { border-top: 1px solid var(--border); padding: 10px 0; overflow-wrap: anywhere; }

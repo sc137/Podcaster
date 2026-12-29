@@ -77,6 +77,7 @@ export function parseOPML(text) {
         text: (attrs.text || attrs.title || xmlUrl).trim(),
         xmlUrl,
         htmlUrl: (attrs.htmlurl || '').trim(),
+        description: (attrs.description || '').trim(),
         type: (attrs.type || 'rss').trim(),
         category: folderStack.filter(Boolean).join(' / '),
       });
@@ -181,4 +182,265 @@ export function mergeSubscriptions(existing, incoming) {
     addedEntries.push(sub);
   }
   return { merged, added: addedEntries.length, skipped, addedEntries };
+}
+
+// ------------------------------------------------- OPML from a published URL
+// A published OPML file (e.g. someone's subscription list updated
+// daily) is imported through a preview: nothing subscribes until the
+// user picks. These helpers stay pure for Node tests.
+
+export const OPML_PREVIEW_LIMIT = 500;
+
+function headTagText(head, name) {
+  const re = new RegExp(`<\\s*${name}\\b[^>]*>([\\s\\S]*?)<\\s*/\\s*${name}\\s*>`, 'i');
+  const match = re.exec(head);
+  if (!match) return '';
+  return decodeEntities(match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Parse OPML text with its <head> metadata: title, description,
+ * ownerName, dateCreated, dateModified (all '' when absent) plus the
+ * flattened feed entries from parseOPML(). ownerEmail is deliberately
+ * not surfaced. Throws like parseOPML on non-OPML input.
+ */
+export function parseOPMLDocument(text) {
+  const feeds = parseOPML(text);
+  const head = /<\s*head\b[^>]*>([\s\S]*?)<\s*\/\s*head\s*>/i.exec(text)?.[1] || '';
+  return {
+    title: headTagText(head, 'title'),
+    description: headTagText(head, 'description'),
+    ownerName: headTagText(head, 'ownerName'),
+    dateCreated: headTagText(head, 'dateCreated'),
+    dateModified: headTagText(head, 'dateModified'),
+    feeds,
+  };
+}
+
+/** Dedupe entries by normalized xmlUrl, keeping the first occurrence. */
+export function dedupeOpmlEntries(entries) {
+  const seen = new Set();
+  const unique = [];
+  let duplicates = 0;
+  for (const entry of entries || []) {
+    const key = normalizeFeedUrl(entry?.xmlUrl || entry?.feedUrl);
+    if (!key || seen.has(key)) {
+      duplicates += 1;
+      continue;
+    }
+    seen.add(key);
+    unique.push(entry);
+  }
+  return { entries: unique, duplicates };
+}
+
+/**
+ * Build preview rows for an OPML import/check. Each row:
+ * { entry, key, status, selected } where status is
+ * 'subscribed' (already in the library), 'seen' (in a followed
+ * list's previously seen set but not subscribed), or 'new'.
+ * New and seen shows default selected; subscribed shows are never
+ * selectable. With onlyNew (followed-list check), subscribed and
+ * seen rows are dropped so the preview is just what is new.
+ */
+export function buildOpmlPreviewRows(entries, {
+  subscribedFeedUrls = [],
+  seenFeedUrls = [],
+  onlyNew = false,
+} = {}) {
+  const subscribed = new Set([...subscribedFeedUrls].map(normalizeFeedUrl).filter(Boolean));
+  const seen = new Set([...seenFeedUrls].map(normalizeFeedUrl).filter(Boolean));
+  const { entries: unique, duplicates } = dedupeOpmlEntries(entries);
+  const rows = [];
+  let subscribedCount = 0;
+  let seenCount = 0;
+  for (const entry of unique) {
+    const key = normalizeFeedUrl(entry.xmlUrl || entry.feedUrl);
+    const status = subscribed.has(key) ? 'subscribed' : seen.has(key) ? 'seen' : 'new';
+    if (status === 'subscribed') subscribedCount += 1;
+    if (status === 'seen') seenCount += 1;
+    if (onlyNew && status !== 'new') continue;
+    rows.push({ entry, key, status, selected: status !== 'subscribed' });
+  }
+  return {
+    rows,
+    total: unique.length,
+    duplicates,
+    subscribedCount,
+    seenCount,
+    newCount: unique.length - subscribedCount - seenCount,
+  };
+}
+
+const MAX_FOLLOWED_LISTS = 50;
+const MAX_SEEN_FEED_URLS = 2000;
+
+/**
+ * Validate/normalize persisted or backup-imported followed OPML
+ * lists: [{ url, title, lastImportAt, lastCheckedAt, seenFeedUrls }].
+ * One entry per URL (first wins), seen URLs deduped and capped.
+ */
+export function normalizeFollowedOpmlLists(value) {
+  if (!Array.isArray(value)) return [];
+  const byUrl = new Map();
+  for (const item of value) {
+    const url = String(item?.url || '').trim();
+    if (!url || byUrl.has(url)) continue;
+    const seenFeedUrls = [];
+    const seenKeys = new Set();
+    for (const feedUrl of Array.isArray(item.seenFeedUrls) ? item.seenFeedUrls : []) {
+      const clean = String(feedUrl || '').trim();
+      const key = normalizeFeedUrl(clean);
+      if (!clean || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      seenFeedUrls.push(clean);
+      if (seenFeedUrls.length >= MAX_SEEN_FEED_URLS) break;
+    }
+    byUrl.set(url, {
+      url,
+      title: String(item.title || '').trim(),
+      lastImportAt: String(item.lastImportAt || ''),
+      lastCheckedAt: String(item.lastCheckedAt || ''),
+      seenFeedUrls,
+    });
+    if (byUrl.size >= MAX_FOLLOWED_LISTS) break;
+  }
+  return [...byUrl.values()];
+}
+
+/**
+ * Merge followed lists from a backup into the local ones: union of
+ * seen feed URLs per list URL, newest import/check dates win.
+ */
+export function mergeFollowedOpmlLists(local, incoming) {
+  const merged = new Map(normalizeFollowedOpmlLists(local).map((l) => [l.url, l]));
+  for (const list of normalizeFollowedOpmlLists(incoming)) {
+    const existing = merged.get(list.url);
+    if (!existing) {
+      merged.set(list.url, list);
+      continue;
+    }
+    const seenKeys = new Set(existing.seenFeedUrls.map(normalizeFeedUrl));
+    for (const feedUrl of list.seenFeedUrls) {
+      if (!seenKeys.has(normalizeFeedUrl(feedUrl))) existing.seenFeedUrls.push(feedUrl);
+    }
+    existing.seenFeedUrls = existing.seenFeedUrls.slice(0, MAX_SEEN_FEED_URLS);
+    if (!existing.title) existing.title = list.title;
+    if (Date.parse(list.lastImportAt) > (Date.parse(existing.lastImportAt) || 0)) {
+      existing.lastImportAt = list.lastImportAt;
+    }
+    if (Date.parse(list.lastCheckedAt) > (Date.parse(existing.lastCheckedAt) || 0)) {
+      existing.lastCheckedAt = list.lastCheckedAt;
+    }
+  }
+  return normalizeFollowedOpmlLists([...merged.values()]);
+}
+
+// ------------------------------------------------- publishing (auto-save)
+// Published OPML must never contain private/member token feeds: the
+// split is automatic and the excluded count is shown to the user.
+export function splitPublicSubscriptions(subscriptions, isPrivate) {
+  const publicSubs = [];
+  const privateSubs = [];
+  for (const sub of subscriptions || []) {
+    const feedUrl = String(sub?.feedUrl || sub?.xmlUrl || '').trim();
+    if (!feedUrl) continue;
+    (isPrivate(feedUrl) ? privateSubs : publicSubs).push(sub);
+  }
+  return { publicSubs, privateSubs };
+}
+
+/**
+ * Stable signature of what would be published (public shows only,
+ * order-independent, no dates). Auto-save compares it with the last
+ * published signature so metadata refreshes that change nothing
+ * publishable do not rewrite the destination.
+ */
+export function opmlPublishSignature(publicSubs) {
+  return (publicSubs || [])
+    .map((s) => [
+      normalizeFeedUrl(s.feedUrl || s.xmlUrl),
+      String(s.title || s.text || '').trim(),
+      String(s.link || s.htmlUrl || '').trim(),
+      String(s.category || '').trim(),
+    ].join('\u0001'))
+    .sort()
+    .join('\u0002');
+}
+
+/** UTF-8 safe base64 for the GitHub contents API. */
+export function base64EncodeUtf8(text) {
+  const bytes = new TextEncoder().encode(String(text ?? ''));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export function githubContentsUrl(owner, repo, path) {
+  const cleanPath = String(path || '').trim().replace(/^\/+/, '');
+  return 'https://api.github.com/repos/'
+    + `${encodeURIComponent(String(owner || '').trim())}/`
+    + `${encodeURIComponent(String(repo || '').trim())}/contents/`
+    + cleanPath.split('/').map(encodeURIComponent).join('/');
+}
+
+export function githubPublishPayload(opmlText, sha) {
+  const payload = {
+    message: 'Update subscriptions.opml',
+    content: base64EncodeUtf8(opmlText),
+  };
+  if (sha) payload.sha = sha;
+  return payload;
+}
+
+/**
+ * Public URLs for a GitHub-published OPML file: the raw URL anyone
+ * (or any agent) can poll, the github.com file page, and the GitHub
+ * Pages URL when the repo is the owner's <owner>.github.io site.
+ * Pages on other repos cannot be detected reliably from here, so no
+ * Pages URL is guessed for them.
+ */
+export function githubPublicUrls(owner, repo, path) {
+  const o = String(owner || '').trim();
+  const r = String(repo || '').trim();
+  const cleanPath = String(path || '').trim().replace(/^\/+/, '') || 'subscriptions.opml';
+  if (!o || !r) return { rawUrl: '', blobUrl: '', pagesUrl: '' };
+  const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
+  return {
+    rawUrl: `https://raw.githubusercontent.com/${encodeURIComponent(o)}/${encodeURIComponent(r)}/HEAD/${encodedPath}`,
+    blobUrl: `https://github.com/${encodeURIComponent(o)}/${encodeURIComponent(r)}/blob/HEAD/${encodedPath}`,
+    pagesUrl: r.toLowerCase() === `${o.toLowerCase()}.github.io`
+      ? `https://${o.toLowerCase()}.github.io/${encodedPath}` : '',
+  };
+}
+
+// GitHub Gist publishing. Fine-grained tokens cannot access Gists;
+// this needs a classic token with only the `gist` scope.
+export function githubGistPayload(opmlText, { create = false } = {}) {
+  const payload = {
+    files: { 'subscriptions.opml': { content: String(opmlText ?? '') } },
+  };
+  if (create) {
+    payload.description = 'Podcast subscriptions (OPML), published by Podcaster';
+    payload.public = true;
+  }
+  return payload;
+}
+
+export function githubGistUrls(gistId, owner = '') {
+  const id = String(gistId || '').trim();
+  if (!id) return { gistUrl: '', rawUrl: '' };
+  const o = String(owner || '').trim();
+  return {
+    gistUrl: o
+      ? `https://gist.github.com/${encodeURIComponent(o)}/${encodeURIComponent(id)}`
+      : `https://gist.github.com/${encodeURIComponent(id)}`,
+    rawUrl: o
+      ? `https://gist.githubusercontent.com/${encodeURIComponent(o)}/${encodeURIComponent(id)}/raw/subscriptions.opml`
+      : `https://gist.githubusercontent.com/${encodeURIComponent(id)}/raw/subscriptions.opml`,
+  };
 }

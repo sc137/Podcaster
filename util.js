@@ -546,7 +546,60 @@ export function isProxyConfigured(template) {
 
 const FEED_ACCEPT = 'application/rss+xml, application/xml, text/xml, */*';
 
-async function fetchFeedAttempt(url, { viaProxy, fetchImpl, timeoutMs }) {
+// Read a response body as text with an optional byte cap. Streaming
+// when the platform supports it so an oversized body is refused
+// without buffering it whole; the cap error is kind 'too-large'.
+// Decoding honors the charset from Content-Type, else the XML
+// declaration (published OPML/feeds are not always UTF-8 — e.g.
+// ISO-8859-1), else UTF-8.
+async function readResponseText(res, maxBytes) {
+  const tooLarge = () => Object.assign(
+    new Error(`That file is larger than ${Math.round(maxBytes / 1024)} KB, so it was not imported.`),
+    { kind: 'too-large' },
+  );
+  let bytes = null;
+  if (typeof res.body?.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (maxBytes && total > maxBytes) {
+        try { await reader.cancel(); } catch { /* already closed */ }
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+    bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  } else if (typeof res.arrayBuffer === 'function') {
+    bytes = new Uint8Array(await res.arrayBuffer());
+    if (maxBytes && bytes.byteLength > maxBytes) throw tooLarge();
+  }
+  if (!bytes) {
+    const text = await res.text();
+    if (maxBytes && new TextEncoder().encode(text).byteLength > maxBytes) throw tooLarge();
+    return text;
+  }
+  let charset = '';
+  const contentType = res.headers?.get?.('content-type') || '';
+  charset = /charset=["']?([\w.-]+)/i.exec(contentType)?.[1] || '';
+  if (!charset) {
+    const head = new TextDecoder('utf-8', { fatal: false })
+      .decode(bytes.subarray(0, 200));
+    charset = /<\?xml[^>]*encoding=["']([\w.-]+)["']/i.exec(head)?.[1] || 'utf-8';
+  }
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+
+async function fetchFeedAttempt(url, { viaProxy, fetchImpl, timeoutMs, maxBytes = 0 }) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
@@ -574,9 +627,9 @@ async function fetchFeedAttempt(url, { viaProxy, fetchImpl, timeoutMs }) {
         { kind: 'http', status: res.status, viaProxy },
       );
     }
-    return await res.text();
+    return await readResponseText(res, maxBytes);
   } catch (e) {
-    if (e?.kind === 'http') throw e;
+    if (e?.kind === 'http' || e?.kind === 'too-large') throw e;
     if (e?.name === 'AbortError') {
       throw Object.assign(
         new Error(viaProxy ? 'Your feed proxy timed out.' : 'Feed fetch timed out.', { cause: e }),
@@ -616,24 +669,25 @@ export async function fetchFeedText(feedUrl, {
   proxyOnly = false,
   fetchImpl = globalThis.fetch,
   timeoutMs = 12000,
+  maxBytes = 0,
 } = {}) {
   const proxy = validateProxyTemplate(proxyTemplate);
   if (proxyOnly) {
     if (!proxy.ok) throw Object.assign(new Error(proxy.error), { kind: 'proxy-config', viaProxy: true });
     const text = await fetchFeedAttempt(buildProxyUrl(proxy.template, feedUrl), {
-      viaProxy: true, fetchImpl, timeoutMs,
+      viaProxy: true, fetchImpl, timeoutMs, maxBytes,
     });
     return { text, viaProxy: true };
   }
 
   try {
-    const text = await fetchFeedAttempt(feedUrl, { viaProxy: false, fetchImpl, timeoutMs });
+    const text = await fetchFeedAttempt(feedUrl, { viaProxy: false, fetchImpl, timeoutMs, maxBytes });
     return { text, viaProxy: false };
   } catch (directError) {
-    if (!proxy.ok || directError?.kind === 'http') throw directError;
+    if (!proxy.ok || directError?.kind === 'http' || directError?.kind === 'too-large') throw directError;
     try {
       const text = await fetchFeedAttempt(buildProxyUrl(proxy.template, feedUrl), {
-        viaProxy: true, fetchImpl, timeoutMs,
+        viaProxy: true, fetchImpl, timeoutMs, maxBytes,
       });
       return { text, viaProxy: true };
     } catch (proxyError) {
@@ -885,5 +939,26 @@ export function episodePage(total, visibleCount, pageSize = EPISODE_PAGE_SIZE) {
     visible,
     remaining: count - visible,
     nextVisible: Math.min(count, visible + size),
+  };
+}
+
+// ------------------------------------------------------------- debounce
+// Trailing-edge debounce with injectable timers for tests. Returns
+// { schedule, cancel, pending }.
+export function createDebounced(fn, delayMs, {
+  setTimeoutImpl = setTimeout,
+  clearTimeoutImpl = clearTimeout,
+} = {}) {
+  let timer = null;
+  return {
+    schedule() {
+      if (timer !== null) clearTimeoutImpl(timer);
+      timer = setTimeoutImpl(() => { timer = null; fn(); }, delayMs);
+    },
+    cancel() {
+      if (timer !== null) clearTimeoutImpl(timer);
+      timer = null;
+    },
+    pending() { return timer !== null; },
   };
 }
