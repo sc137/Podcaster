@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.1';
+const APP_VERSION = '1.16.2';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -346,10 +346,16 @@ function refreshStatusFor(kind, feedUrl = '') {
   if (kind === 'show' && feedUrl && state.feedUrl !== feedUrl) return 'idle';
   return state.status;
 }
+
+// Inline SVG circular-arrow icons: ↻/↺ text glyphs render as a fish
+// hook in some Linux fonts (Omarchy), so refresh/skip are drawn.
+const REFRESH_ICON = '<svg class="circ-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M21 3v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SKIP_BACK_ICON = '<svg class="circ-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M3 3v5h5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SKIP_FWD_ICON = REFRESH_ICON;
 function refreshIconFor(status) {
   if (status === 'success') return '✓';
   if (status === 'partial' || status === 'error') return '!';
-  return '↻';
+  return REFRESH_ICON;
 }
 function paintRefreshButton(el, kind, status) {
   const labels = REFRESH_LABELS[kind];
@@ -363,7 +369,7 @@ function paintRefreshButton(el, kind, status) {
   el.dataset.refreshStatus = status;
   if (el.id === 'refreshBtn') {
     const icon = el.querySelector('.refresh-icon');
-    if (icon) icon.textContent = refreshIconFor(status);
+    if (icon) icon.innerHTML = refreshIconFor(status);
     const label = status === 'busy' ? 'Checking for new episodes…'
       : status === 'success' ? 'Checked for new episodes'
       : status === 'partial' ? 'Checked for new episodes, some feeds failed'
@@ -2856,10 +2862,10 @@ window.addEventListener('pageshow', () => { recordAudioSessionTransition('pagesh
 window.addEventListener('pagehide', () => { recordAudioSessionTransition('pagehide'); saveCurrentProgress(); setMediaSession(); });
 
 function skipLabels() {
-  $('#miniBack').textContent = `↺${settings.skipBack}`;
-  $('#miniFwd').textContent = `${settings.skipForward}↻`;
-  $('#backBtn2').textContent = `↺ ${settings.skipBack}s`;
-  $('#fwdBtn2').textContent = `${settings.skipForward}s ↻`;
+  $('#miniBack').innerHTML = `${SKIP_BACK_ICON}<span>${settings.skipBack}</span>`;
+  $('#miniFwd').innerHTML = `<span>${settings.skipForward}</span>${SKIP_FWD_ICON}`;
+  $('#backBtn2').innerHTML = `${SKIP_BACK_ICON}<span>${settings.skipBack}s</span>`;
+  $('#fwdBtn2').innerHTML = `<span>${settings.skipForward}s</span>${SKIP_FWD_ICON}`;
   $('#miniBack').setAttribute('aria-label', `Skip back ${settings.skipBack} seconds`);
   $('#miniFwd').setAttribute('aria-label', `Skip forward ${settings.skipForward} seconds`);
 }

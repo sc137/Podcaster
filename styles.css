@@ -659,7 +659,11 @@ body.live-playing .mini-progress > span { background: var(--accent); }
   min-height: 44px;
 }
 .btn.small.refresh-btn { padding: 8px 14px; }
-.refresh-icon { display: inline-block; line-height: 1; font-weight: 700; }
+.refresh-icon { display: inline-flex; line-height: 1; font-weight: 700; }
+.circ-icon { width: 1.05em; height: 1.05em; flex: none; }
+#miniBack, #miniFwd, .skipbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+#miniBack .circ-icon, #miniFwd .circ-icon { width: 1.15em; height: 1.15em; }
+.skipbtn .circ-icon { width: 1.25em; height: 1.25em; }
 .refresh-btn.is-busy .refresh-icon { animation: refresh-spin 0.8s linear infinite; }
 .refresh-btn.is-success { color: var(--ok); border-color: var(--ok); }
 .refresh-btn.is-partial, .refresh-btn.is-error {
