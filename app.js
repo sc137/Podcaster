@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.3';
+const APP_VERSION = '1.16.4';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -2715,12 +2715,23 @@ async function playNextInQueue() {
   }
 }
 
+function queueIndexOf(ep) {
+  return queue.findIndex((item) => episodesMatch(item.ep, ep));
+}
+function isQueued(ep) { return queueIndexOf(ep) >= 0; }
 function addToQueue(ep, show) {
   if (ep.live) { toast('Live shows cannot be queued — they are only on now.'); return; }
-  queue.push({ ep: snapshotEpisode(ep), show: snapshotShow(show) });
-  saveQueue();
-  toast(`Queued. ${queue.length} up next.`);
+  if (isQueued(ep)) {
+    queue.splice(queueIndexOf(ep), 1);
+    saveQueue();
+    toast('Removed from queue.');
+  } else {
+    queue.push({ ep: snapshotEpisode(ep), show: snapshotShow(show) });
+    saveQueue();
+    toast(`Queued. ${queue.length} up next.`);
+  }
   renderQueue();
+  render();
 }
 
 // Every visible play/pause indicator (episode page primary button,
@@ -3103,10 +3114,10 @@ function episodeRow(ep, show, { showName = false, dismissible = false } = {}) {
       ${pct ? `<span class="progressline"><span style="width:${pct}%"></span></span>` : ''}
     </button>
     <span class="ep-actions">
-      <button class="ep-icon" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}" aria-label="Add to queue" title="Add to queue">＋</button>
-      <button class="ep-icon ${downloadedKeys.has(key) ? 'on' : ''}" data-action="download-episode"
+      <button class="ep-icon ${isQueued(ep) ? 'on queued' : ''}" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}" aria-pressed="${isQueued(ep)}" aria-label="${isQueued(ep) ? 'Queued — tap to remove from queue' : 'Add to queue'}" title="${isQueued(ep) ? 'Queued' : 'Add to queue'}">${isQueued(ep) ? '✓' : '＋'}</button>
+      <button class="ep-icon ${downloadedKeys.has(key) ? 'on downloaded' : ''} ${downloading.has(key) ? 'downloading' : ''}" data-action="download-episode"
         data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}"
-        aria-label="${downloadedKeys.has(key) ? 'Downloaded' : 'Download for offline'}" title="Download for offline">${downloading.has(key) ? '…' : '↓'}</button>
+        aria-label="${downloadedKeys.has(key) ? 'Downloaded' : downloading.has(key) ? 'Downloading' : 'Download for offline'}" title="${downloadedKeys.has(key) ? 'Downloaded' : 'Download for offline'}">${downloadedKeys.has(key) ? '✓' : downloading.has(key) ? '◌' : '↓'}</button>
       ${dismissible ? `<button class="ep-icon" data-action="dismiss-episode" data-key="${esc(key)}"
         data-dismiss-context="${esc(dismissContext)}"
         aria-label="Dismiss from ${esc(dismissContext)}" title="Dismiss from ${esc(dismissContext)}">✕</button>` : ''}
@@ -4202,7 +4213,7 @@ function episodeView() {
             data-play-audio="${esc(ep.audioUrl || '')}"
             data-play-label="${prog && !played.has(key) ? '▶ Resume' : '▶ Play'}"
             data-current-label="▶ Resume" data-pause-label="❚❚ Pause">${episodeIsPlaying(key, ep) ? '❚❚ Pause' : (prog && !played.has(key) ? '▶ Resume' : '▶ Play')}</button>
-          <button class="btn" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}">+ Queue</button>
+          <button class="btn ${isQueued(ep) ? 'primary' : ''}" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}" aria-pressed="${isQueued(ep)}">${isQueued(ep) ? '✓ Queued' : '+ Queue'}</button>
           <button class="btn" data-action="download-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}">
             ${downloadedKeys.has(key) ? `Downloaded (${formatBytes(downloadedKeys.get(key))})` : (downloading.has(key) ? 'Downloading…' : '↓ Download')}</button>
           <button class="btn" data-action="toggle-played" data-key="${esc(key)}">${played.has(key) ? 'Mark unplayed' : 'Mark played'}</button>
@@ -6388,6 +6399,7 @@ async function handleAction(action, el) {
       queue.splice(Number(el.dataset.index), 1);
       saveQueue();
       renderQueue();
+      render();
       break;
     }
     default: break;

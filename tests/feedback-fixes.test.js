@@ -31,3 +31,10 @@ test('macOS topic query is tightened', () => {
   assert.equal(topicSearchQuery('Mac OS'), 'Apple Mac macOS');
   assert.equal(topicSearchQuery('technology'), 'technology');
 });
+
+test('queue and download icons show state', () => {
+  assert.match(app, /function isQueued\(ep\)/);
+  assert.match(app, /aria-pressed="\$\{isQueued\(ep\)\}"/);
+  assert.match(app, /downloadedKeys\.has\(key\) \? '✓'/);
+  assert.match(app, /✓ Queued/);
+});

@@ -192,7 +192,11 @@ select { font: inherit; padding: 8px; min-height: 44px; border-radius: 10px; bor
 .ep-play.playing .ep-art { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 .ep-play:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .ep-icon { border: 0; background: transparent; font-size: 1.15rem; padding: 8px; min-width: 44px; min-height: 44px; cursor: pointer; color: var(--muted); border-radius: 8px; }
-.ep-icon.on { color: var(--ok); font-weight: 700; }
+.ep-icon.on { color: #fff; font-weight: 700; background: var(--ok); border-radius: 999px; }
+.ep-icon.on.queued { background: var(--accent); }
+.ep-icon.downloading { color: var(--accent); font-weight: 700; animation: ep-spin 1s linear infinite; }
+@keyframes ep-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ep-icon.downloading { animation: none; } }
 .played .title { color: var(--muted); font-weight: 500; }
 
 /* Swipe-to-dismiss (Continue listening and Latest episodes), per Modern Web Guidance
