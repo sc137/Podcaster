@@ -47,7 +47,11 @@ test('CSP meta present and boot-script hash matches', () => {
   const boot = index.match(/<script>\n([\s\S]*?)<\/script>/)[1];
   const hash = createHash('sha256').update(`\n${boot}`).digest('base64');
   assert.ok(csp.includes(`'sha256-${hash}'`), 'boot watchdog hash in CSP');
-  assert.match(index, /name="referrer" content="strict-origin-when-cross-origin"/);
+  // Document-level no-referrer, immediately after charset: media
+  // elements have no referrerPolicy, so this meta is what keeps
+  // the app origin off cross-origin audio/feed/art requests.
+  assert.match(index, /<meta charset="utf-8">\n(?:<!--[\s\S]*?-->\n)?<meta name="referrer" content="no-referrer">/);
+  assert.doesNotMatch(index, /strict-origin-when-cross-origin/);
 });
 
 test('a11y: skip link, dialog sheet, focus, labels, titles', () => {

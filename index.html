@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Document-level no-referrer: HTMLMediaElement has no referrerPolicy
+     property/attribute, so this meta is the only way to keep the
+     github.io Referer off cross-origin media requests. SomaFM
+     hotlink-blocks stream requests carrying that Referer (403);
+     it also means feed/artwork hosts never learn the app origin. -->
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Opt into OS text scaling where supported (Modern Web Guidance);
      unsupported browsers ignore it and use the default base size.
@@ -10,7 +16,6 @@
 <title>Podcaster</title>
 <meta name="description" content="A local-first podcast player PWA. Subscriptions, progress and downloads stay on your device. OPML import/export.">
 <meta name="color-scheme" content="light">
-<meta name="referrer" content="strict-origin-when-cross-origin">
 <!-- CSP (GitHub Pages cannot set headers, so meta): scripts only from
      this origin plus the hashed boot watchdog below; feeds/audio/art
      are https: (plus localhost for the dev feed-proxy option);
@@ -196,7 +201,7 @@ setTimeout(function () {
 <!-- Audio element stays in the DOM: iOS drops the media session
        for detached elements. preload=auto keeps data buffered so a
        resume after a short pause has something to play. -->
-<audio id="audio" preload="auto" playsinline referrerpolicy="no-referrer"></audio>
+<audio id="audio" preload="auto" playsinline></audio>
 
 <script type="module" src="app.js"></script>
 </body>

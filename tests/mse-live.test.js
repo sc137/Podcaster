@@ -187,17 +187,24 @@ test('diagnostic carries method per attempt', () => {
     at: '2026-12-29T17:40:00Z', title: 'Groove Salad', result: 'playing',
     hostsTried: ['ice6.somafm.com'],
     attempts: [
+      { host: 'ice6.somafm.com', method: 'native', result: 'failed', errorName: 'StallTimeout', durationMs: 8100 },
       { host: 'ice6.somafm.com', method: 'mse', result: 'playing', errorName: '', durationMs: 900 },
     ],
     errorName: '', readyState: 4, networkState: 2,
   });
-  assert.match(line, /ice6\.somafm\.com \(mse\): playing 0\.9s/);
+  assert.match(line, /ice6\.somafm\.com \(native\): failed StallTimeout 8\.1s, ice6\.somafm\.com \(mse\): playing 0\.9s/);
 });
 
-test('app wiring: MSE first, native fallback, reconnect, pause stops fetch', () => {
+test('app wiring: native first, MSE fallback, reconnect, pause stops fetch', () => {
   assert.match(app, /import \{ createMseLivePlayer \} from '\.\/mse-live\.js'/);
-  assert.match(app, /const methods = isHlsStream\(url, ep\.audioType\) \? \['native'\] : \['mse', 'native'\]/);
-  assert.match(app, /if \(method === 'mse' && !e\?\.mseFallback\) break/);
+  // Native first per host (document no-referrer), MSE fallback on
+  // the same host, then next host repeats the order.
+  assert.match(app, /const methods = isHlsStream\(url, ep\.audioType\) \? \['native'\] : \['native', 'mse'\]/);
+  assert.doesNotMatch(app, /\['mse', 'native'\]/);
+  // Native stall window is the short one; MSE keeps 20s.
+  assert.match(app, /const LIVE_NATIVE_STALL_MS = 8_000/);
+  assert.match(app, /playWithStallWatch\(LIVE_NATIVE_STALL_MS/);
+  assert.match(app, /playWithStallWatch\(LIVE_STALL_MS, \{ maxMs: LIVE_MAX_MS, isCurrent \}\)/);
   assert.match(app, /function handleMseInterrupt\(key, failedUrl, reason\)/);
   assert.match(app, /playLiveWithFallbacks\(current\.ep, \{ startIndex \}\)/);
   assert.match(app, /if \(msePlayer\?\.playing\) destroyMse\(\)/);

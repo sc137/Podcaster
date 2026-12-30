@@ -252,7 +252,9 @@ test('advancing currentTime without playing event is success', async () => {
 
 test('app wiring: Safari live fixes + toast outcome + coalesced taps', () => {
   assert.match(app, /audio\.src = icecastDirectUrl\(url, Date\.now\(\), navigator\.userAgent\)/);
-  assert.match(app, /audio\.referrerPolicy = 'no-referrer'/);
+  // No ineffective audio.referrerPolicy assignment anywhere:
+  // HTMLMediaElement does not define that property.
+  assert.doesNotMatch(app, /audio\.referrerPolicy/);
   assert.match(app, /audio\.preload = 'none'/);
   assert.match(app, /expandStreamCandidates\(normalizeStreamUrls/);
   // No explicit load() in the live attempt path.

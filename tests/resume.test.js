@@ -79,7 +79,10 @@ test('busy state on mini/sheet/episode resume surfaces', () => {
 });
 
 test('audio element in DOM, preload auto, playsinline, src attribute path', () => {
-  assert.match(html, /<audio id="audio" preload="auto" playsinline referrerpolicy="no-referrer"><\/audio>/);
+  // No referrerpolicy attribute: unsupported on <audio>; the
+  // document no-referrer meta governs media requests.
+  assert.match(html, /<audio id="audio" preload="auto" playsinline><\/audio>/);
+  assert.doesNotMatch(html, /<audio[^>]*referrerpolicy/);
   assert.doesNotMatch(html, /<source/);
   assert.match(app, /audio\.src = ep\.audioUrl/);
 });

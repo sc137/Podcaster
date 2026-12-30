@@ -3,16 +3,15 @@
 // feed the bytes into a MediaSource SourceBuffer, instead of
 // pointing the <audio> element straight at the stream URL.
 //
-// Why: SomaFM's icecast hosts hotlink-block requests carrying a
-// github.io Referer (403 text/html), and the media element's
-// referrerpolicy attribute is not honored/effective for media
-// loads in Chrome (verified 2026-12-29: 12 attempts, all
-// NotSupportedError in 0.4s). fetch() honors
-// referrerPolicy:'no-referrer' exactly, and the stream hosts send
-// Access-Control-Allow-Origin:*, so the fetch+MSE path connects
-// where the native element path cannot. It also sidesteps
-// Safari's stall on Icecast-KH's _ic2 redirect: fetch follows
-// redirects normally.
+// Why keep it: native playback goes first now that the document
+// no-referrer meta keeps the hotlink-blocked github.io Referer
+// off media requests (HTMLMediaElement has no referrerPolicy
+// property/attribute — the earlier element-level attempt was a
+// no-op, verified 2026-12-29). This fetch+MSE path is the
+// per-host fallback when native fails or stalls: fetch() honors
+// referrerPolicy:'no-referrer' exactly, the stream hosts send
+// Access-Control-Allow-Origin:*, and fetch follows Icecast-KH's
+// _ic2 redirect normally where Safari's media stack stalls.
 //
 // Own minimal implementation (no vendored dependency): append
 // queue serialized on updateend, backpressure, buffer trimming

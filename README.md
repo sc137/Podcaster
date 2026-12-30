@@ -79,16 +79,16 @@ everyone.
   Library, and search finds channels by name or genre (try "groove
   salad" or "ambient"). Channel playlists are resolved in advance and
   every stream host is kept as a fallback, so playback starts on tap
-  and a slow or dead host rolls over to the next. A host is only
-  given up on after 20 seconds with no data arriving. SomaFM's
-  128 kbps mount is tried before the 256 kbps one. Playback copies
-  SomaFM's own player's approach: the stream is fetched with no
-  Referer (their hosts hotlink-block requests carrying one, and
-  browsers do not honor `referrerpolicy` on media elements) and
-  fed into a MediaSource buffer, with native element playback as
-  the fallback when a stream cannot be fetched that way (for
-  example, no CORS headers). Interrupted streams reconnect on the
-  next host automatically.
+  and a slow or dead host rolls over to the next. SomaFM's
+  128 kbps mount is tried before the 256 kbps one. Each host is
+  tried natively first — the app sends no Referer (see Privacy),
+  which matters because SomaFM's hosts hotlink-block stream
+  requests carrying one — with a short stall window; if native
+  playback fails or stalls, the same host is retried the way
+  SomaFM's own player does it, fetching the stream (no Referer,
+  no metadata header) into a MediaSource buffer, before moving
+  to the next host. Interrupted streams reconnect on the next
+  host automatically.
   Settings → Add a live stream by URL accepts any other internet-radio
   stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
   SomaFM station page. Subscribed streams live under Streams in your
@@ -424,6 +424,9 @@ Troubleshooting proxy errors:
   Podcasts directory as fallbacks for public feeds only. If you
   configure your own feed proxy, a feed address goes there only after
   a direct fetch fails.
+- No Referer is sent with any request (`no-referrer` document
+  policy): the hosts above see the request itself, never which
+  page or app origin it came from.
 - Your Podcast Index key and secret never leave the device except in
   requests to Podcast Index itself. Your feed proxy template never
   leaves the device except in requests to your own proxy.
@@ -446,8 +449,13 @@ v1.12.2, then feature-frozen:
   foreign content (script, iframe, SVG, forms, …) is removed with its
   contents, links/images must be http(s), and feed-supplied link URLs
   (funding, website, episode page, people) are scheme-checked before
-  they become hrefs. Outbound links use `noopener noreferrer`; the
-  referrer policy is `strict-origin-when-cross-origin`.
+  they become hrefs. Outbound links use `noopener noreferrer`, and
+  the document referrer policy is `no-referrer`: feed, artwork,
+  and audio hosts never receive a Referer identifying this app's
+  origin. (That is also what lets SomaFM streams play natively —
+  their hosts hotlink-block requests carrying a Referer, and
+  media elements have no per-element referrer setting, so the
+  document-level policy is the control.)
 - Keyboard/screen-reader: skip link, landmarks, per-route document
   titles, `aria-current` on tabs, labeled form controls, visible
   focus everywhere, and the player sheet is a dialog (Esc closes,

@@ -42,7 +42,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.15.1';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1687,11 +1687,15 @@ function destroyHls() {
 }
 
 // MSE live-radio session (mse-live.js), modeled on SomaFM's own
-// player: fetch with no Referer + MediaSource. The native element
-// path 403s on SomaFM's hotlink protection because Chrome does not
-// honor referrerpolicy for media loads; fetch does. One session at
-// a time on the shared element; destroyMse() runs wherever the
-// source changes (episode play, native attempt, pause, erase).
+// player: fetch with no Referer + MediaSource. It is the fallback
+// when a native attempt fails (see playLiveWithFallbacks); native
+// goes first now that the document-level no-referrer meta keeps
+// the github.io Referer — which SomaFM hotlink-blocks with a 403 —
+// off media requests. (HTMLMediaElement has no referrerPolicy
+// property or attribute; the meta tag is what controls it.) One
+// session at a time on the shared element; destroyMse() runs
+// wherever the source changes (episode play, native attempt,
+// pause, erase).
 let msePlayer = null;
 let mseReconnects = 0; // rapid-interruption guard, reset on long play
 function destroyMse() {
@@ -1799,8 +1803,8 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
   destroyHls();
   destroyMse();
   if (ep.live) {
-    // Podcast live items share the radio path: MSE first, native
-    // fallback, host rollover, diagnostics, guaranteed toast.
+    // Podcast live items share the radio path: native first per
+    // host, MSE fallback, host rollover, diagnostics, toast.
     if (progress[key]) { delete progress[key]; saveProgress(); }
     setMediaSession();
     const ok = await playLiveWithFallbacks(current.ep);
@@ -2170,11 +2174,16 @@ function playWithStallWatch(timeoutMs = 3000, { maxMs = null, isCurrent = null }
   return waitForPlayback(audio, timeoutMs, { maxMs, isCurrent });
 }
 
-// Icecast hosts can take seconds to deliver first audio. Live/
-// radio attempts get 20s of no progress (60s cap while data is
-// still arriving), then the next playlist host is tried.
+// Icecast hosts can take seconds to deliver first audio. MSE
+// attempts get 20s of no progress (60s cap while data is still
+// arriving). Native attempts go first per host but with a
+// shorter 8s no-progress window: Safari can stall silent on an
+// Icecast mount, and 20s+ per host before the MSE fallback even
+// starts is painful. Fast native failures (403 HTML error page
+// -> NotSupportedError in <1s) fall through to MSE immediately.
 const LIVE_STALL_MS = 20_000;
 const LIVE_MAX_MS = 60_000;
+const LIVE_NATIVE_STALL_MS = 8_000;
 
 function recordStreamDiagnostic(diag) {
   lastStreamDiagnostic = diag;
@@ -2187,9 +2196,10 @@ function liveCandidateUrls(ep) {
 }
 
 /**
- * MSE attempt: fetch (no Referer — fetch honors referrerPolicy
- * where the media element does not) into a MediaSource, like
- * SomaFM's own player. MediaSource assignment is synchronous in
+ * MSE attempt: fetch (explicit no-referrer, no ICY metadata
+ * header — that would trigger a CORS preflight) into a
+ * MediaSource, like SomaFM's own player. MediaSource assignment
+ * is synchronous in
  * the tap; first-chunk/playing waits are async. On success the
  * session stays alive in msePlayer and interruptions reconnect.
  */
@@ -2198,7 +2208,6 @@ function attemptLiveUrlMse(ep, url, isCurrent = null) {
   destroyHls();
   destroyMse();
   audio.preload = 'none';
-  try { audio.referrerPolicy = 'no-referrer'; } catch { /* older engines */ }
   audio.playbackRate = 1;
   applyVolume();
   const key = episodeKey(ep);
@@ -2282,14 +2291,17 @@ function attemptLiveUrl(ep, url, isCurrent = null) {
   // live stream, so live attempts use preload="none" and no
   // explicit load(). Episodes restore preload="auto" in playEpisode.
   audio.preload = 'none';
-  // SomaFM hotlink-blocks stream requests with a github.io Referer
-  // (403 text/html -> Chrome NotSupportedError, Safari stall;
-  // verified 2026-12-29). No Referer on live attempts.
-  try { audio.referrerPolicy = 'no-referrer'; } catch { /* older engines */ }
+  // No Referer on this request: the document-level no-referrer
+  // meta in index.html controls media loads. SomaFM hotlink-
+  // blocks stream requests carrying a github.io Referer (403
+  // text/html -> Chrome NotSupportedError, Safari stall;
+  // verified 2026-12-29).
   audio.src = icecastDirectUrl(url, Date.now(), navigator.userAgent);
   audio.playbackRate = 1;
   applyVolume();
-  return playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent });
+  // Native goes first per host with the shorter stall window;
+  // on failure the MSE attempt on the same host follows.
+  return playWithStallWatch(LIVE_NATIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent });
 }
 
 // One live attempt loop at a time on the shared element. A second
@@ -2331,13 +2343,14 @@ function playLiveWithFallbacks(ep, { startIndex = 0 } = {}) {
         if (!isCurrent()) { lastLiveOutcome = { key, result: 'superseded', at: Date.now() }; return false; }
         const host = streamHost(url);
         hostsTried.push(host);
-        // MSE first for radio streams (SomaFM + manual): fetch
-        // honors no-referrer where the media element does not, so
-        // hotlink-protected hosts connect. Native is the fallback
-        // when MSE/fetch cannot run (no CORS, unsupported type,
-        // HTTP error) — not after an MSE stall, where native
-        // would only stall longer. HLS stays native/hls.js.
-        const methods = isHlsStream(url, ep.audioType) ? ['native'] : ['mse', 'native'];
+        // Native first per host (document no-referrer meta keeps
+        // the hotlink-blocked Referer off the request; native is
+        // also the better iOS background/lock-screen path), MSE
+        // fallback on the same host when native fails fast or
+        // stalls, then the next host repeats native -> MSE.
+        // Diagnostics record method per attempt, so the order is
+        // visible. HLS stays native/hls.js.
+        const methods = isHlsStream(url, ep.audioType) ? ['native'] : ['native', 'mse'];
         for (const method of methods) {
           if (!isCurrent()) { lastLiveOutcome = { key, result: 'superseded', at: Date.now() }; return false; }
           const attemptStartedAt = Date.now();
@@ -2401,9 +2414,9 @@ function playLiveWithFallbacks(ep, { startIndex = 0 } = {}) {
             if (e?.name === 'AbortError' && !audio.paused && audio.currentTime > 0.2) {
               return true;
             }
-            // MSE could not fetch/run: try native on this host.
-            // MSE stalled with data path open: next host instead.
-            if (method === 'mse' && !e?.mseFallback) break;
+            // Native failed: fall through to the MSE attempt on
+            // this same host. MSE failed: next host (native
+            // first again there).
           }
         }
       }
