@@ -210,7 +210,7 @@ test('app wiring: preview UI, followed lists, backup, erase, secrets excluded', 
   assert.match(app, /data-action="opml-import-selected"/);
   assert.match(app, /data-action="opml-check-followed"/);
   assert.match(app, /maxBytes: OPML_URL_MAX_BYTES/);
-  assert.match(app, /followedOpmlLists,\n  \};/); // in JSON backup export
+  assert.match(app, /followedOpmlLists,\n    streams,\n  \};/); // in JSON backup export
   assert.match(app, /mergeFollowedOpmlLists\(followedOpmlLists, backup\.followedOpmlLists\)/);
   assert.match(app, /autoSaveOpml = defaultAutoSaveOpml\(\);/); // erase-all
   assert.match(app, /store\.delete\('opmlFileHandle'\)/);

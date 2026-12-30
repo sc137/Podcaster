@@ -1072,3 +1072,196 @@ export function createDebounced(fn, delayMs, {
     pending() { return timer !== null; },
   };
 }
+
+// ------------------------------------------------------------ live streams
+// Internet-radio streams (SomaFM channels, manual stream URLs) are
+// subscriptions of a different kind: no feed, no episodes, just a
+// live audio URL played through the live player mode. Pure helpers
+// here; app.js owns fetching/storage/UI.
+
+/** Parse a .pls playlist: ordered [{ url, title }] from FileN/TitleN. */
+export function parsePls(text) {
+  const files = new Map();
+  const titles = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const m = line.trim().match(/^(File|Title)(\d+)\s*=\s*(.+)$/i);
+    if (!m) continue;
+    const index = Number(m[2]);
+    if (/^file$/i.test(m[1])) files.set(index, m[3].trim());
+    else titles.set(index, m[3].trim());
+  }
+  return [...files.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, url]) => ({ url, title: titles.get(index) || '' }))
+    .filter((entry) => entry.url);
+}
+
+/** Parse an .m3u playlist (not HLS): [{ url, title }] from #EXTINF. */
+export function parseM3u(text) {
+  const entries = [];
+  let pendingTitle = '';
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pendingTitle = line.includes(',') ? line.slice(line.indexOf(',') + 1).trim() : '';
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    entries.push({ url: line, title: pendingTitle });
+    pendingTitle = '';
+  }
+  return entries;
+}
+
+const STREAM_AUDIO_EXT = /\.(mp3|aac|ogg|oga|opus|m4a|wav|flac)$/i;
+
+/**
+ * Classify a user-entered stream URL:
+ *  { kind: 'soma', somaId }        SomaFM station page
+ *  { kind: 'playlist', format }    .pls / .m3u to fetch + parse
+ *  { kind: 'hls' }                 .m3u8 direct
+ *  { kind: 'direct' }              direct audio / extensionless stream
+ *  { kind: 'invalid', error }      unusable (incl. http: mixed content)
+ * HTTPS is required: the app is served over HTTPS, so an http stream
+ * is blocked by the browser as mixed content and can never play.
+ */
+export function classifyStreamUrl(raw) {
+  const value = String(raw ?? '').trim();
+  let url;
+  try { url = new URL(value); } catch {
+    return { kind: 'invalid', error: 'That is not a valid URL.' };
+  }
+  if (url.protocol === 'http:') {
+    return {
+      kind: 'invalid',
+      error: 'That stream uses http://, which browsers block as mixed content on an HTTPS page. Use the https:// version of the stream URL if the station offers one.',
+    };
+  }
+  if (url.protocol !== 'https:') {
+    return { kind: 'invalid', error: 'Stream URL must start with https://.' };
+  }
+  const somaId = parseSomaStationUrl(value);
+  if (somaId) return { kind: 'soma', somaId, url: value };
+  const path = url.pathname.toLowerCase();
+  if (path.endsWith('.pls')) return { kind: 'playlist', format: 'pls', url: value };
+  if (path.endsWith('.m3u8')) return { kind: 'hls', url: value };
+  if (path.endsWith('.m3u')) return { kind: 'playlist', format: 'm3u', url: value };
+  return { kind: 'direct', url: value, audio: STREAM_AUDIO_EXT.test(path) };
+}
+
+/**
+ * SomaFM station id from a station page URL:
+ * somafm.com/player24/station/<id>, somafm.com/<id>/, somafm.com/<id>.
+ * Returns '' for anything else (incl. somafm.com itself and paths
+ * that are site sections, not stations).
+ */
+export function parseSomaStationUrl(raw) {
+  let url;
+  try { url = new URL(String(raw ?? '').trim()); } catch { return ''; }
+  const host = url.hostname.toLowerCase();
+  if (host !== 'somafm.com' && host !== 'www.somafm.com') return '';
+  const parts = url.pathname.split('/').filter(Boolean).map((p) => p.toLowerCase());
+  const stationAt = parts.indexOf('station');
+  const id = stationAt >= 0 ? parts[stationAt + 1] : (parts.length === 1 ? parts[0] : '');
+  if (!id || !/^[a-z0-9-]+$/.test(id)) return '';
+  const reserved = new Set(['player24', 'listen', 'about', 'support', 'faq', 'privacy', 'channels.json']);
+  return reserved.has(id) ? '' : id;
+}
+
+/**
+ * Map one channels.json entry to a stream record. The highest-quality
+ * MP3 playlist wins (broadest browser support); AAC only if no MP3.
+ * streamUrl stays '' until the .pls is resolved at play/subscribe
+ * time, so the icecast host can rotate between sessions.
+ */
+export function mapSomaChannel(channel) {
+  if (!channel?.id || !channel?.title) return null;
+  const playlists = Array.isArray(channel.playlists) ? channel.playlists : [];
+  const pick = playlists.find((p) => p.format === 'mp3' && p.quality === 'highest')
+    || playlists.find((p) => p.format === 'mp3')
+    || playlists[0]
+    || null;
+  return {
+    id: `soma:${channel.id}`,
+    somaId: String(channel.id),
+    title: String(channel.title),
+    description: String(channel.description || ''),
+    genre: String(channel.genre || ''),
+    image: upgradeArtworkUrl(channel.xlimage || channel.largeimage || channel.image || ''),
+    playlistUrl: pick?.url || '',
+    streamUrl: '',
+    source: 'somafm',
+    link: `https://somafm.com/player24/station/${channel.id}`,
+    listeners: String(channel.listeners || ''),
+    lastPlaying: String(channel.lastPlaying || ''),
+  };
+}
+
+export function mapSomaChannels(payload) {
+  const list = Array.isArray(payload?.channels) ? payload.channels : [];
+  return list.map(mapSomaChannel).filter(Boolean);
+}
+
+/**
+ * SomaFM channels matching a search query: channel title/id/genre/
+ * description, plus 'soma'/'somafm'/'radio'/'stream' matching all.
+ */
+export function somaSearchMatches(channels, query) {
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q || !Array.isArray(channels)) return [];
+  if (['soma', 'somafm', 'soma fm', 'radio', 'stream', 'streams', 'internet radio'].includes(q)) {
+    return [...channels];
+  }
+  const words = q.split(/\s+/).filter(Boolean);
+  return channels.filter((ch) => {
+    const hay = `${ch.title} ${ch.somaId} ${ch.genre} ${ch.description}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/**
+ * Validate/normalize persisted or backup-imported stream
+ * subscriptions. One entry per id (first wins); entries need an id,
+ * a title, and a playlist or stream URL.
+ */
+export function normalizeStreams(value) {
+  if (!Array.isArray(value)) return [];
+  const byId = new Map();
+  for (const item of value) {
+    const id = String(item?.id || '').trim();
+    const title = String(item?.title || '').trim();
+    const streamUrl = String(item?.streamUrl || '').trim();
+    const playlistUrl = String(item?.playlistUrl || '').trim();
+    if (!id || !title || (!streamUrl && !playlistUrl) || byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      somaId: String(item.somaId || ''),
+      title,
+      description: String(item.description || ''),
+      genre: String(item.genre || ''),
+      image: upgradeArtworkUrl(item.image || ''),
+      playlistUrl,
+      streamUrl,
+      source: item.source === 'somafm' ? 'somafm' : 'manual',
+      link: String(item.link || ''),
+      addedAt: String(item.addedAt || ''),
+    });
+  }
+  return [...byId.values()];
+}
+
+/** Merge backup streams into local ones; local entries win. */
+export function mergeStreams(local, incoming) {
+  const merged = normalizeStreams(local);
+  const seen = new Set(merged.map((s) => s.id));
+  for (const stream of normalizeStreams(incoming)) {
+    if (!seen.has(stream.id)) { merged.push(stream); seen.add(stream.id); }
+  }
+  return merged;
+}
+
+/** Stable id for a manual stream from its URL. */
+export function manualStreamId(url) {
+  return `stream:${String(url ?? '').trim().toLowerCase()}`;
+}

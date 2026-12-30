@@ -48,7 +48,7 @@ test('loaded episode persisted and restored paused on launch, no autoplay', () =
   assert.match(restore, /setMediaSession\(\)/);
   assert.match(restore, /createObjectURL\(downloaded\.blob\)/);
   // Live streams are never persisted/restored (stale on relaunch).
-  assert.match(app, /if \(!current \|\| current\.ep\.live\) return;\n  LS\.set\('nowPlaying'/);
+  assert.match(app, /if \(!current \|\| \(current\.ep\.live && !current\.ep\.stream\)\) return;\n  LS\.set\('nowPlaying'/); // podcast live excluded, radio streams persist
 });
 
 test('resume recovers once: rejection/stall reloads source at position', () => {

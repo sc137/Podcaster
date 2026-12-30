@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.8';
+const APP_VERSION = '1.14.0';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -134,6 +134,9 @@ let showDownloadRetention = normalizeShowDownloadRetentionMap(
 // Published OPML lists imported from a URL and followed for new
 // shows: [{ url, title, lastImportAt, lastCheckedAt, seenFeedUrls }].
 let followedOpmlLists = normalizeFollowedOpmlLists(LS.get('followedOpmlLists', []));
+// Live-stream subscriptions (SomaFM channels, manual stream URLs),
+// stored apart from podcast subscriptions: no feed, no episodes.
+let streams = normalizeStreams(LS.get('streams', []));
 // Auto-save OPML config. Local file is the standard export; a
 // public GitHub Gist is the optional advanced publish target. The
 // Gist token is a secret: device-only, never in JSON backups,
@@ -177,6 +180,7 @@ const saveDismissedLatest = () => LS.set('dismissedLatest', dismissedLatest);
 const saveVolumeTrims = () => LS.set('volumeTrims', volumeTrims);
 const saveShowDownloadRetention = () => LS.set('showDownloadRetention', showDownloadRetention);
 const saveFollowedOpmlLists = () => LS.set('followedOpmlLists', followedOpmlLists);
+const saveStreams = () => LS.set('streams', streams);
 
 function toast(msg, ms = 3600, { error = false, actionLabel = '', onAction = null } = {}) {
   const el = $('#toast');
@@ -2049,11 +2053,12 @@ function setMediaSession() {
   syncMediaSessionState();
 }
 
-// Persist the loaded episode (never a live stream — it would be stale
-// on relaunch) so restoreNowPlaying() can rebuild the session after
-// iOS evicts the installed app from memory.
+// Persist the loaded episode so restoreNowPlaying() can rebuild the
+// session after iOS evicts the installed app from memory. Podcast
+// live items are not persisted (stale on relaunch); subscribed
+// radio streams are — the channel is still there tomorrow.
 function persistNowPlaying() {
-  if (!current || current.ep.live) return;
+  if (!current || (current.ep.live && !current.ep.stream)) return;
   LS.set('nowPlaying', {
     ep: current.ep,
     show: current.show,
@@ -2066,7 +2071,7 @@ async function restoreNowPlaying() {
   if (current) return;
   const saved = LS.get('nowPlaying', null);
   const ep = saved?.ep;
-  if (!ep || ep.live || (!ep.audioUrl && !downloadedKeys.has(episodeKey(ep)))) return;
+  if (!ep || (ep.live && !ep.stream) || (!ep.audioUrl && !downloadedKeys.has(episodeKey(ep)))) return;
   const key = episodeKey(ep);
   current = { ep: snapshotEpisode(ep), show: snapshotShow(saved.show) };
   currentChaptersKey = key;
@@ -2083,9 +2088,9 @@ async function restoreNowPlaying() {
       audio.src = ep.audioUrl;
     }
   } catch { /* src assignment is best-effort; resume reloads anyway */ }
-  audio.playbackRate = settings.speed || 1;
+  audio.playbackRate = ep.live ? 1 : (settings.speed || 1);
   applyVolume();
-  const resumeAt = progress[key]?.pos ?? saved.pos ?? 0;
+  const resumeAt = ep.live ? 0 : (progress[key]?.pos ?? saved.pos ?? 0);
   const onMeta = () => {
     audio.removeEventListener('loadedmetadata', onMeta);
     if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
@@ -2507,8 +2512,10 @@ function updatePlayerUi() {
     $('#sheetLive').classList.toggle('hidden', !live);
     const started = current.ep.start || current.ep.published;
     $('#sheetMeta').textContent = live
-      ? ['Live now', started ? `started ${new Date(started).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : '']
-        .filter(Boolean).join(' · ')
+      ? (current.ep.stream
+        ? ['Live stream', current.show?.author, current.ep.description].filter(Boolean).join(' · ')
+        : ['Live now', started ? `started ${new Date(started).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : '']
+          .filter(Boolean).join(' · '))
       : [formatDate(current.ep.published), dur ? formatDuration(dur) : '']
         .filter(Boolean).join(' · ');
     // Live: no seek bar, no skip, no speed, no download/played/notes.
@@ -2690,6 +2697,188 @@ function registerEpisodes(episodes, show) {
 const showRegistry = new Map(); // feedUrl -> show
 function registerShows(shows) {
   for (const s of shows) if (s?.feedUrl) showRegistry.set(s.feedUrl, s);
+}
+
+
+// ------------------------------------------------------------ radio streams
+// SomaFM channels + manual stream URLs. A stream subscription is
+// { id, somaId, title, description, genre, image, playlistUrl,
+// streamUrl, source, link, addedAt }; playback reuses the live
+// player mode via an episode-like { live: true, stream: true }.
+// SomaFM's channels.json is CORS-enabled; .pls playlists resolve to
+// a direct icecast URL at play/subscribe time so hosts can rotate.
+const SOMA_CHANNELS_URL = 'https://somafm.com/channels.json';
+let somaState = { channels: null, error: '', loading: false };
+const streamRegistry = new Map(); // stream id -> stream record (cards/rows)
+
+function registerStreams(list) {
+  for (const stream of list || []) streamRegistry.set(stream.id, stream);
+}
+function isStreamSubscribed(id) {
+  return streams.some((stream) => stream.id === id);
+}
+async function loadSomaChannels() {
+  if (somaState.channels || somaState.loading) return somaState.channels;
+  somaState.loading = true;
+  try {
+    const res = await fetch(SOMA_CHANNELS_URL, {
+      credentials: 'omit', referrerPolicy: 'no-referrer',
+    });
+    if (!res.ok) throw new Error(`SomaFM returned HTTP ${res.status}.`);
+    somaState.channels = mapSomaChannels(await res.json());
+    somaState.error = '';
+    registerStreams(somaState.channels);
+  } catch (e) {
+    somaState.error = e.message || 'SomaFM channels unavailable right now.';
+    somaState.channels = [];
+  } finally {
+    somaState.loading = false;
+  }
+  if (route.name === 'discover') render();
+  return somaState.channels;
+}
+
+/**
+ * Resolve a stream record to a direct audio URL. Playlist URLs
+ * (.pls/.m3u) are fetched and parsed (direct first, own proxy on
+ * CORS failure — a playlist is just a text file); the first https
+ * entry wins. Direct/HLS URLs pass through. Throws user-readable.
+ */
+async function resolveStreamUrl(stream) {
+  if (stream.streamUrl) return stream.streamUrl;
+  if (!stream.playlistUrl) throw new Error('This stream has no playable URL.');
+  const classified = classifyStreamUrl(stream.playlistUrl);
+  if (classified.kind === 'invalid') throw new Error(classified.error);
+  if (classified.kind !== 'playlist') return stream.playlistUrl;
+  let text;
+  try {
+    ({ text } = await fetchFeedText(stream.playlistUrl, {
+      proxyTemplate: settings.feedProxyUrl, maxBytes: 200_000,
+    }));
+  } catch (e) {
+    throw new Error(`Could not read that stream playlist from the browser (${e.message}). The playlist host may not allow browsers to read it; a feed proxy in Settings → Advanced can fetch it, or use the direct stream URL instead.`);
+  }
+  const entries = classified.format === 'pls' ? parsePls(text) : parseM3u(text);
+  const https = entries.find((entry) => /^https:\/\//i.test(entry.url));
+  if (!https) {
+    throw new Error(entries.length
+      ? 'That playlist only lists http:// streams, which browsers block as mixed content on an HTTPS page.'
+      : 'That playlist did not contain a stream URL.');
+  }
+  return https.url;
+}
+
+function streamEpisode(stream, audioUrl) {
+  return {
+    guid: `stream:${stream.id}`,
+    title: stream.title,
+    audioUrl,
+    audioType: '',
+    image: stream.image || '',
+    description: stream.description || '',
+    live: true,
+    stream: true,
+    streamId: stream.id,
+    source: stream.source,
+  };
+}
+function streamShow(stream) {
+  return {
+    title: stream.source === 'somafm' ? 'SomaFM' : stream.title,
+    author: stream.genre || (stream.source === 'somafm' ? 'SomaFM' : 'Live stream'),
+    feedUrl: '',
+    image: stream.image || '',
+    link: stream.link || '',
+    description: stream.description || '',
+  };
+}
+async function playStream(stream) {
+  const key = `stream:${stream.id}`;
+  if (current && episodeKey(current.ep) === key) { togglePlay(); render(); return; }
+  let audioUrl;
+  try {
+    audioUrl = await resolveStreamUrl(stream);
+  } catch (e) {
+    toast(e.message, 8000, { error: true });
+    return;
+  }
+  await playEpisode(streamEpisode(stream, audioUrl), streamShow(stream));
+  render();
+}
+function subscribeStream(stream) {
+  if (isStreamSubscribed(stream.id)) return;
+  const previousCount = subscriptions.length + streams.length;
+  streams.push({ ...stream, addedAt: new Date().toISOString() });
+  saveStreams();
+  requestPersistentStorageAfterFirstSubscription(previousCount);
+  toast(`Subscribed to ${stream.title}. Find it under Streams in your Library.`);
+}
+function unsubscribeStream(id) {
+  const stream = streams.find((s) => s.id === id);
+  streams = streams.filter((s) => s.id !== id);
+  saveStreams();
+  toast(`Removed ${stream?.title || 'stream'} from your Library.`);
+}
+function streamCard(stream) {
+  registerStreams([stream]);
+  const key = `stream:${stream.id}`;
+  const isPlaying = episodeIsPlaying(key, { guid: key, audioUrl: stream.streamUrl });
+  const subscribed = isStreamSubscribed(stream.id);
+  return `
+  <div class="showcard livecard streamcard">
+    <button class="live-open" data-action="play-stream" data-stream-id="${esc(stream.id)}"
+      aria-label="${isPlaying ? 'Pause' : 'Play'} ${esc(stream.title)}">
+      <span class="liveart">
+        <img src="${esc(pickArtwork(stream.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
+        <span class="badge live-badge">● LIVE</span>
+      </span>
+      <span class="title">${esc(stream.title)}</span>
+      <span class="sub">${esc(stream.genre || 'SomaFM')}</span>
+    </button>
+    <button class="liveplay" data-action="play-stream" data-stream-id="${esc(stream.id)}"
+      data-play-state-key="${esc(key)}" data-play-label="▶" data-pause-label="❚❚"
+      data-play-aria="Play ${esc(stream.title)}" data-pause-aria="Pause ${esc(stream.title)}"
+      aria-label="${isPlaying ? 'Pause' : 'Play'} ${esc(stream.title)}">${isPlaying ? '❚❚' : '▶'}</button>
+    <button class="btn small stream-sub ${subscribed ? '' : 'primary'}" data-action="toggle-stream-subscribe"
+      data-stream-id="${esc(stream.id)}">${subscribed ? 'Subscribed' : 'Subscribe'}</button>
+  </div>`;
+}
+function somaSectionHtml() {
+  const head = '<h2>SomaFM <span class="badge live-badge">● LIVE</span></h2>';
+  if (somaState.channels === null) return `${head}<p class="spinner">Loading SomaFM channels…</p>`;
+  if (!somaState.channels.length) {
+    return `${head}<p class="muted">SomaFM channels unavailable right now.${somaState.error ? ` (${esc(somaState.error)})` : ''}</p>`;
+  }
+  return `${head}
+    <div class="hscroll" data-scroll-key="somafm">${somaState.channels.map(streamCard).join('')}</div>
+    <p class="muted small">Listener-supported internet radio from <a href="https://somafm.com" target="_blank" rel="noopener noreferrer">SomaFM</a>. Tap a channel to listen live, Subscribe to keep it in your Library.</p>`;
+}
+function streamRow(stream) {
+  registerStreams([stream]);
+  const key = `stream:${stream.id}`;
+  const isPlaying = episodeIsPlaying(key, { guid: key, audioUrl: stream.streamUrl });
+  const meta = [
+    stream.source === 'somafm' ? 'SomaFM' : 'Live stream',
+    stream.genre,
+    stream.description,
+  ].filter(Boolean).join(' · ');
+  return `
+  <div class="row" data-stream-row="${esc(stream.id)}">
+    <button class="ep-play ${isPlaying ? 'playing' : ''}" data-action="play-stream"
+      data-stream-id="${esc(stream.id)}" data-key="${esc(key)}"
+      aria-label="${isPlaying ? 'Pause' : 'Play'} ${esc(stream.title)}">
+      <img class="ep-art" src="${esc(pickArtwork(stream.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
+      <span class="ep-art-badge" aria-hidden="true">${isPlaying ? PAUSE_ICON : PLAY_ICON}</span>
+    </button>
+    <span class="grow">
+      <span class="title">${esc(stream.title)}<span class="badge live-badge">● LIVE</span></span>
+      <span class="sub">${esc(meta)}</span>
+    </span>
+    <span class="ep-actions">
+      <button class="ep-icon" data-action="remove-stream" data-stream-id="${esc(stream.id)}"
+        aria-label="Remove ${esc(stream.title)} from Streams" title="Remove stream">✕</button>
+    </span>
+  </div>`;
 }
 
 // ------------------------------------------------------------ live shows
@@ -2904,8 +3093,11 @@ function libraryView() {
     .slice(0, 30);
   for (const { sub, ep } of latestList) episodeRegistry.set(episodeKey(ep), { ep, show: sub });
 
+  const streamsHtml = streams.length
+    ? `<h2>Streams (${streams.length})</h2>${streams.map(streamRow).join('')}`
+    : '';
   if (!subscriptions.length) {
-    return `
+    return `${streamsHtml}
     <div class="empty">
       <h3>No subscriptions yet</h3>
       <p>Import an OPML file from another podcast app, search in Discover, or add a show by its RSS feed URL. Everything is stored only on this device.</p>
@@ -2920,6 +3112,7 @@ function libraryView() {
 
   const newCount = subscriptions.filter((s) => isNewEpisode(s.feedUrl)).length;
   return `
+    ${streamsHtml}
     ${continueList.length ? `<h2 id="continueHeading" tabindex="-1">Continue listening</h2>${continueList.map((p) => episodeRow(p.ep, p.show, { showName: true, dismissible: 'Continue listening' })).join('')}` : ''}
     <h2 id="latestHeading" tabindex="-1">Latest episodes ${newCount ? `<span class="badge">${newCount} new</span>` : ''}
       <span style="float:right">${refreshButtonHtml('latest', 'refresh-latest')}</span></h2>
@@ -2953,6 +3146,11 @@ function discoverView() {
       <button class="btn primary" type="submit">Search</button>
     </form>`;
   if (results !== null) {
+    const somaMatches = somaSearchMatches(somaState.channels || [], query);
+    if (somaMatches.length) {
+      html += `<h2>SomaFM <span class="badge live-badge">● LIVE</span></h2>
+        <div class="hscroll" data-scroll-key="somafm-search">${somaMatches.map(streamCard).join('')}</div>`;
+    }
     if (note) html += `<div class="notice"><p style="margin:0">${esc(note)}</p></div>`;
     html += results.length
       ? results.map((show) => `
@@ -2967,10 +3165,11 @@ function discoverView() {
           <button class="btn small ${isSubscribed(show.feedUrl) ? '' : 'primary'}" data-action="toggle-subscribe" data-feed="${esc(show.feedUrl)}">
             ${isSubscribed(show.feedUrl) ? 'Subscribed' : 'Subscribe'}</button>
         </div>`).join('')
-      : '<p class="muted">No shows found for that search.</p>';
+      : (somaMatches.length ? '' : '<p class="muted">No shows found for that search.</p>');
     return html;
   }
   html += liveSectionHtml();
+  html += somaSectionHtml();
   html += '<h2>Trending</h2>';
   if (trending?.length) {
     html += `<div class="hscroll" data-scroll-key="trending">${trending.map(showCard).join('')}</div>`;
@@ -2992,6 +3191,7 @@ function discoverView() {
 
 async function loadDiscover() {
   loadLive();
+  loadSomaChannels();
   if (discoverState.results !== null) return;
   if (!discoverState.trending && !discoverState.trendingError) {
     trendingShows(20)
@@ -4348,6 +4548,7 @@ function exportBackup() {
     volumeTrims,
     showDownloadRetention,
     followedOpmlLists,
+    streams,
   };
   downloadTextFile('podcast-backup.json', JSON.stringify(backup, null, 2), 'application/json');
   toast('Backup exported. Downloaded audio files are not included.');
@@ -4410,7 +4611,10 @@ async function importBackupText(text) {
   if (Array.isArray(backup.followedOpmlLists)) {
     followedOpmlLists = mergeFollowedOpmlLists(followedOpmlLists, backup.followedOpmlLists);
   }
-  saveSubs(); saveSettings(); saveProgress(); savePlayed(); saveQueue(); saveLatest(); saveDismissedLatest(); saveVolumeTrims(); saveShowDownloadRetention(); saveFollowedOpmlLists();
+  if (Array.isArray(backup.streams)) {
+    streams = mergeStreams(streams, backup.streams);
+  }
+  saveSubs(); saveSettings(); saveProgress(); savePlayed(); saveQueue(); saveLatest(); saveDismissedLatest(); saveVolumeTrims(); saveShowDownloadRetention(); saveFollowedOpmlLists(); saveStreams();
   requestPersistentStorageAfterFirstSubscription(previousCount, added);
   toast(`Backup imported: ${added} subscriptions added, ${skipped} already present.`, 6000);
   navigate({ name: 'library' }, { replace: true });
@@ -4592,6 +4796,19 @@ function settingsView() {
       </div>
     </form>
     ${opmlUrlImportHtml()}
+    <form id="addStreamForm" class="field">
+      <label for="addStreamUrl">Add a live stream by URL</label>
+      <input type="text" id="addStreamName" placeholder="Stream name (optional for SomaFM)" autocomplete="off">
+      <div class="searchbar">
+        <input type="url" id="addStreamUrl" placeholder="https://ice1.somafm.com/groovesalad-128-mp3" required inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn" type="submit">Add stream</button>
+      </div>
+      <p class="hint">Internet radio and other live audio: a direct MP3/AAC/HLS
+        stream URL, a .pls or .m3u playlist URL, or a SomaFM station page
+        (e.g. somafm.com/player24/station/groovesalad). Streams appear under
+        Streams in your Library and play live. https:// only — browsers block
+        http:// streams as mixed content.</p>
+    </form>
 
     <h2>Discover</h2>
     <div class="field">
@@ -4959,6 +5176,26 @@ async function handleAction(action, el) {
       break;
     }
     case 'open-live-show': await openLiveShow(key); break;
+    case 'play-stream': {
+      const stream = streamRegistry.get(el.dataset.streamId)
+        || streams.find((s) => s.id === el.dataset.streamId);
+      if (stream) await playStream(stream);
+      break;
+    }
+    case 'toggle-stream-subscribe': {
+      const stream = streamRegistry.get(el.dataset.streamId)
+        || streams.find((s) => s.id === el.dataset.streamId);
+      if (!stream) break;
+      if (isStreamSubscribed(stream.id)) unsubscribeStream(stream.id);
+      else subscribeStream(stream);
+      render();
+      break;
+    }
+    case 'remove-stream': {
+      unsubscribeStream(el.dataset.streamId);
+      render();
+      break;
+    }
     case 'refresh-live': loadLive({ force: true, manual: true }); break;
     case 'play-latest': {
       const eps = showState.data?.episodes;
@@ -5406,6 +5643,8 @@ async function handleAction(action, el) {
       latestByFeed = {}; ackedLatest = {}; dismissedLatest = {}; lastCheckAt = null; feedCheckAt = {}; volumeTrims = {};
       showDownloadRetention = {};
       followedOpmlLists = [];
+      streams = [];
+      somaState = { channels: somaState.channels, error: '', loading: false };
       opmlUrlState = { url: '', busy: false, error: '', status: '', preview: null };
       autoSaveOpml = defaultAutoSaveOpml();
       opmlAutoSaveDebounced.cancel();
@@ -5480,6 +5719,7 @@ document.addEventListener('submit', async (e) => {
       return;
     }
     discoverState.query = query;
+    loadSomaChannels();
     viewEl.innerHTML = '<p class="spinner">Searching…</p>';
     try {
       const { shows, note } = await searchShows(query, 30);
@@ -5505,6 +5745,59 @@ document.addEventListener('submit', async (e) => {
   }
   if (e.target.id === 'opmlUrlForm') {
     fetchOpmlPreview($('#opmlUrlInput').value);
+    return;
+  }
+  if (e.target.id === 'addStreamForm') {
+    const rawUrl = $('#addStreamUrl').value.trim();
+    const name = $('#addStreamName').value.trim();
+    const classified = classifyStreamUrl(rawUrl);
+    if (classified.kind === 'invalid') {
+      toast(classified.error, 8000, { error: true });
+      $('#addStreamUrl')?.focus();
+      return;
+    }
+    try {
+      let stream;
+      if (classified.kind === 'soma') {
+        toast('Fetching SomaFM channel…');
+        const channels = await loadSomaChannels();
+        stream = (channels || []).find((ch) => ch.somaId === classified.somaId);
+        if (!stream) {
+          toast(`No SomaFM channel named “${classified.somaId}”. Check the station URL, or browse channels in Discover.`, 7000, { error: true });
+          return;
+        }
+        if (name) stream = { ...stream, title: name };
+      } else {
+        stream = {
+          id: manualStreamId(rawUrl),
+          somaId: '',
+          title: name || '',
+          description: '',
+          genre: '',
+          image: '',
+          playlistUrl: classified.kind === 'playlist' ? rawUrl : '',
+          streamUrl: classified.kind === 'playlist' ? '' : rawUrl,
+          source: 'manual',
+          link: '',
+        };
+        // Resolve playlists now so a dead/CORS-blocked playlist fails
+        // here with a clear message, not later at play time; the
+        // resolved URL also gives a fallback title from the playlist.
+        const resolved = await resolveStreamUrl(stream);
+        if (!stream.title) {
+          try { stream.title = new URL(resolved).hostname; } catch { stream.title = 'Live stream'; }
+        }
+      }
+      if (isStreamSubscribed(stream.id)) {
+        toast(`${stream.title} is already in your Streams.`);
+      } else {
+        subscribeStream(stream);
+      }
+      routeStack.length = 0;
+      navigate({ name: 'library' }, { replace: true });
+    } catch (err) {
+      toast(err.message, 9000, { error: true });
+    }
     return;
   }
   if (e.target.id === 'addFeedForm') {

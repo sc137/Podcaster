@@ -73,6 +73,19 @@ everyone.
   their show page. Both MP3 streams and HLS streams play (HLS uses your
   browser's built-in support on Safari/iOS, and a bundled copy of
   [hls.js](https://github.com/video-dev/hls.js) on Chromium/Firefox).
+- **Streams (SomaFM and manual)** — a SomaFM row in Discover lists all
+  [SomaFM](https://somafm.com) channels with artwork and genre; tap to
+  listen live, Subscribe to keep a channel in your Library, and search
+  finds channels by name or genre (try "groove salad" or "ambient").
+  Settings → Add a live stream by URL accepts any other internet-radio
+  stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
+  SomaFM station page. Subscribed streams live under Streams in your
+  Library and play in the live player (no seek or progress — it is
+  radio). Stream URLs must be https://; browsers block http:// streams
+  as mixed content. Streams are included in JSON backups, but are
+  **not included in OPML** export/publishing: OPML outlines are podcast
+  feeds, and a stream URL in an xmlUrl would import into other apps
+  (and back into Podcaster) as a broken feed.
 - **Library** — your subscriptions with the latest episode per show, NEW
   badges for fresh episodes, and continue-listening with saved positions.
   Swipe a Continue listening or Latest episode either way (or tap its
