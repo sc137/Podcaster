@@ -40,6 +40,12 @@ everyone.
   theme.
 - **Bring your shows with you.** Import subscriptions from another podcast
   app with OPML, and export them again any time. No lock-in.
+- **Subscribe to published OPML lists.** Point Podcaster at a posted OPML
+  file (like Dave Winer's list at opml.feed.land), preview it, pick the
+  shows you want, and follow the list to see new additions later.
+- **Publish your own OPML.** Auto-save a public OPML file of your
+  subscriptions — to a local file, or to a GitHub Gist anyone can poll.
+  Private/member feeds are always excluded.
 
 ## Screenshots
 
@@ -118,8 +124,8 @@ everyone.
 - **Your subscriptions, your way** — OPML import/export (file or a
   published OPML URL, with preview and follow-for-new-shows), add a show
   by pasting its RSS feed URL, a JSON backup of your local data, and
-  optional auto-save publishing of a public OPML feed (GitHub, Gist,
-  your own Worker, or a local file).
+  optional auto-save publishing of a public OPML feed (local file, or
+  a GitHub Gist).
 - **Readable on phones** — large type and generous touch targets
   (at least 44px on touch screens), and the layout follows your
   device's text-size setting where the browser supports it.
