@@ -615,6 +615,57 @@ services:
 > resumable paused session would avoid continuous background-audio
 > workarounds. Related: WebKit 243256, 323022, 202537.
 
+## FAQ
+
+**Where is my data? Is there an account?**
+No account and no server of its own. Subscriptions, progress, queue,
+and settings live in this browser on this device; downloaded episodes
+live in the browser's local database. Nothing syncs between devices —
+move with an OPML export (subscriptions) or JSON backup
+(subscriptions, progress, settings) from Settings → Your Data. Because
+the data is the browser's, clearing site data or deleting the
+installed app / Home Screen icon can remove it, so keep a backup
+export. See [Privacy](#privacy) and [Storage](#storage).
+
+**Why won't my private/member feed load?**
+Some feed hosts — especially private/member feeds — don't allow
+browsers to read their feeds directly (a browser restriction called
+CORS). Native apps aren't bound by it; web apps are. Podcaster never
+sends a private feed address to a directory or fallback service, so
+the fix is your own feed proxy: a small worker you run, configured in
+Settings → Advanced. Public feeds still load directly; only feeds the
+browser can't read go through your proxy, and only the feed text —
+never the audio. See [Private (member)
+feeds](#private-member-feeds) and [Your own feed
+proxy](#your-own-feed-proxy-advanced-optional).
+
+**Why do iOS lock-screen controls switch away ~10 seconds after I
+pause?**
+That is an iOS/WebKit platform limit, not the app giving up: WebKit
+releases its audio assertion about 10 seconds after playback stops,
+and iOS hands Now Playing to another app. No web API guarantees a
+paused session stays resumable from the lock screen or car. Reopening
+Podcaster restores the episode at your position; the `#resume` deep
+link and the Settings → Playback launch preference make that one tap.
+See [Lock-screen controls, the iOS 10-second limit, and
+resuming](#lock-screen-controls-the-ios-10-second-limit-and-resuming).
+
+**Does it work offline?**
+Yes, for episodes you download: tap Download and the audio is stored
+in the app on this device for no-signal playback. Everything else
+streams — playing an episode doesn't save a copy. Optional retention
+(Settings → Your Data → Delete downloads, with per-show overrides)
+can delete downloads after finishing or keep only the latest per show.
+See [Storage](#storage).
+
+**Why did another app show a new episode before Podcaster?**
+Podcaster checks your feeds when you open it and when it returns to
+the foreground, at most once every 2 minutes, reading each show's RSS
+feed directly (no directory crawl lag). If an episode published just
+after a check, it appears at the next check — or immediately if you
+tap **Check now** in the Library (manual checks are never throttled).
+See [How data flows](#how-data-flows).
+
 ## Good to know
 
 - Some feed hosts don't allow browsers to read their RSS directly. When
