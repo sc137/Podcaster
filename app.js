@@ -41,7 +41,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.4';
+const APP_VERSION = '1.13.5';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1867,30 +1867,46 @@ function markPlayed(key, value = true) {
 }
 
 /**
- * Dismiss an episode from Latest episodes. Dismissal also marks it
- * played, so a partially heard / skipped episode leaves Continue
- * listening too; the episode remains on its show page with a played
- * badge. Undo restores the exact prior dismissed/played/progress
- * state. Dismissal is per episode key: the next episode from the
- * same feed appears in Latest normally.
+ * Dismiss an episode from Continue listening and/or Latest
+ * episodes. Dismissal also marks it played, so a partially heard /
+ * skipped episode leaves both lists; the episode remains on its
+ * show page with a played badge. Undo restores the exact prior
+ * dismissed/played/progress state. Dismissal is per episode key:
+ * the next episode from the same feed appears in Latest normally.
+ * `context` names the list the user dismissed from, for the
+ * announcement and focus fallback.
  */
-function dismissLatestEpisode(key, title = '') {
+function dismissEpisode(key, title = '', context = 'Latest episodes') {
   if (!key) return;
   const wasDismissedAt = dismissedLatest[key] || null;
   const wasPlayed = played.has(key);
   const previousProgress = progress[key] ? { ...progress[key] } : null;
-  // Focus management: if focus is inside the row being removed, move
-  // it to the next row's dismiss button (or previous, or the Latest
-  // heading) after the re-render instead of dropping it to <body>.
-  let focusKey = null;
-  let focusHeading = false;
-  const row = document.querySelector(`.swipe-row[data-dismiss-key="${CSS.escape(key)}"]`);
+  // Focus management: if focus is inside a row being removed, move
+  // it to the next dismiss button in the same list (or previous, or
+  // the other list, or the section heading) after the re-render
+  // instead of dropping it to <body>. The same episode can appear
+  // in both Continue and Latest; both rows vanish, so candidates
+  // exclude the dismissed key.
+  let focusTarget = null; // { key, context }
+  let focusHeading = null;
+  const rows = [...document.querySelectorAll('.swipe-row[data-dismiss-key]')];
+  const row = rows.find((r) => r.dataset.dismissKey === key
+    && r.dataset.dismissContext === context)
+    || rows.find((r) => r.dataset.dismissKey === key);
   if (row?.contains(document.activeElement)) {
-    const rows = [...document.querySelectorAll('.swipe-row[data-dismiss-key]')];
-    const index = rows.indexOf(row);
-    const target = rows[index + 1] || rows[index - 1];
-    focusKey = target?.dataset.dismissKey || null;
-    focusHeading = !target;
+    const sameList = rows.filter((r) => r.dataset.dismissContext === context);
+    const index = sameList.indexOf(row);
+    const candidates = [
+      ...sameList.slice(index + 1),
+      ...sameList.slice(0, index).reverse(),
+      ...rows.filter((r) => r.dataset.dismissContext !== context),
+    ].filter((r) => r.dataset.dismissKey !== key);
+    const target = candidates[0];
+    if (target) {
+      focusTarget = { key: target.dataset.dismissKey, context: target.dataset.dismissContext };
+    } else {
+      focusHeading = context === 'Continue listening' ? '#continueHeading' : '#latestHeading';
+    }
   }
   dismissedLatest = {
     ...dismissedLatest,
@@ -1899,16 +1915,22 @@ function dismissLatestEpisode(key, title = '') {
   saveDismissedLatest();
   markPlayed(key, true);
   render();
-  if (focusKey) {
-    document.querySelector(`[data-action="dismiss-latest"][data-key="${CSS.escape(focusKey)}"]`)?.focus();
+  if (focusTarget) {
+    document.querySelector(
+      `[data-action="dismiss-episode"][data-key="${CSS.escape(focusTarget.key)}"]`
+      + `[data-dismiss-context="${CSS.escape(focusTarget.context)}"]`,
+    )?.focus();
   } else if (focusHeading) {
-    document.querySelector('#latestHeading')?.focus();
+    // The Continue heading disappears with its last row; fall back
+    // to the Latest heading, which is always present.
+    (document.querySelector(focusHeading)
+      || document.querySelector('#latestHeading'))?.focus();
   }
   const status = $('#dismissStatus');
   if (status) {
     status.textContent = title
-      ? `${title} dismissed from Latest episodes and marked played.`
-      : 'Episode dismissed from Latest episodes and marked played.';
+      ? `${title} dismissed from ${context} and marked played.`
+      : `Episode dismissed from ${context} and marked played.`;
   }
   toast('Dismissed and marked played.', 7000, {
     actionLabel: 'Undo',
@@ -2601,6 +2623,9 @@ function episodeArtButton(ep, show, key, isPlaying) {
 }
 
 function episodeRow(ep, show, { showName = false, dismissible = false } = {}) {
+  // dismissible: false, true (Latest episodes), or the list name
+  // ('Continue listening') for the ✕ aria-label and announcement.
+  const dismissContext = dismissible === true ? 'Latest episodes' : dismissible;
   const key = episodeKey(ep);
   const prog = progress[key];
   const pct = prog?.dur ? Math.min(100, (prog.pos / prog.dur) * 100) : 0;
@@ -2626,14 +2651,15 @@ function episodeRow(ep, show, { showName = false, dismissible = false } = {}) {
       <button class="ep-icon ${downloadedKeys.has(key) ? 'on' : ''}" data-action="download-episode"
         data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}"
         aria-label="${downloadedKeys.has(key) ? 'Downloaded' : 'Download for offline'}" title="Download for offline">${downloading.has(key) ? '…' : '↓'}</button>
-      ${dismissible ? `<button class="ep-icon" data-action="dismiss-latest" data-key="${esc(key)}"
-        aria-label="Dismiss from Latest episodes" title="Dismiss from Latest episodes">✕</button>` : ''}
+      ${dismissible ? `<button class="ep-icon" data-action="dismiss-episode" data-key="${esc(key)}"
+        data-dismiss-context="${esc(dismissContext)}"
+        aria-label="Dismiss from ${esc(dismissContext)}" title="Dismiss from ${esc(dismissContext)}">✕</button>` : ''}
     </span>
   </div>`;
-  // Latest rows get the MWG scroll-snap swipe track; other episode
-  // rows (show page, Continue listening) render exactly as before.
+  // Dismissible rows (Continue listening, Latest) get the MWG
+  // scroll-snap swipe track; show-page rows render as before.
   return dismissible
-    ? `<div class="swipe-row" data-dismiss-key="${esc(key)}" data-dismiss-title="${esc(ep.title)}"><div class="swipe-track">${rowHtml}</div></div>`
+    ? `<div class="swipe-row" data-dismiss-key="${esc(key)}" data-dismiss-title="${esc(ep.title)}" data-dismiss-context="${esc(dismissContext)}"><div class="swipe-track">${rowHtml}</div></div>`
     : rowHtml;
 }
 
@@ -2874,7 +2900,7 @@ function libraryView() {
 
   const newCount = subscriptions.filter((s) => isNewEpisode(s.feedUrl)).length;
   return `
-    ${continueList.length ? `<h2>Continue listening</h2>${continueList.map((p) => episodeRow(p.ep, p.show, { showName: true })).join('')}` : ''}
+    ${continueList.length ? `<h2 id="continueHeading" tabindex="-1">Continue listening</h2>${continueList.map((p) => episodeRow(p.ep, p.show, { showName: true, dismissible: 'Continue listening' })).join('')}` : ''}
     <h2 id="latestHeading" tabindex="-1">Latest episodes ${newCount ? `<span class="badge">${newCount} new</span>` : ''}
       <span style="float:right">${refreshButtonHtml('latest', 'refresh-latest')}</span></h2>
     ${lastCheckAt ? `<p class="muted small last-checked">Last checked ${esc(new Date(lastCheckAt).toLocaleString())}. A static web app can only check while it is open.</p>` : ''}
@@ -4687,7 +4713,7 @@ function settingsView() {
 }
 
 // ------------------------------------------------------- swipe to dismiss
-// Modern Web Guidance swipe-to-remove, adapted to Latest rows: each
+// Modern Web Guidance swipe-to-remove, adapted to Library rows: each
 // row is a scroll-snap track (spacer | content | spacer); an
 // IntersectionObserver rooted at the track commits the same dismiss
 // action as the ✕ button when the content is mostly swiped away, in
@@ -4750,7 +4776,7 @@ function initSwipeRows() {
           { duration: reduce ? 150 : 220, easing: 'ease', fill: 'forwards' },
         );
         collapse.finished.catch(() => {}).then(() => {
-          dismissLatestEpisode(item.dataset.dismissKey, item.dataset.dismissTitle || '');
+          dismissEpisode(item.dataset.dismissKey, item.dataset.dismissTitle || '', item.dataset.dismissContext || 'Latest episodes');
         });
         return;
       }
@@ -4932,8 +4958,12 @@ async function handleAction(action, el) {
       render();
       break;
     }
-    case 'dismiss-latest': {
-      dismissLatestEpisode(key, el.closest('.swipe-row')?.dataset.dismissTitle || '');
+    case 'dismiss-episode': {
+      dismissEpisode(
+        key,
+        el.closest('.swipe-row')?.dataset.dismissTitle || '',
+        el.dataset.dismissContext || 'Latest episodes',
+      );
       break;
     }
     case 'seek-to': {

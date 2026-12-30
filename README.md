@@ -69,9 +69,10 @@ everyone.
   [hls.js](https://github.com/video-dev/hls.js) on Chromium/Firefox).
 - **Library** — your subscriptions with the latest episode per show, NEW
   badges for fresh episodes, and continue-listening with saved positions.
-  Swipe a Latest episode either way (or tap its ✕) to dismiss it: it is
-  marked played, leaves Latest and Continue listening, and stays on the
-  show page. The next episode from that show appears normally.
+  Swipe a Continue listening or Latest episode either way (or tap its
+  ✕) to dismiss it: it is marked played, leaves both lists, and stays
+  on the show page, with an Undo toast if you change your mind. The
+  next episode from that show appears in Latest normally.
 - **Player** — a mini-player keeps playing while you browse; the full
   player has a seek bar, configurable skip back/forward (15s / 30s by
   default), playback speed, a sleep timer (including end-of-episode),

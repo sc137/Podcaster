@@ -39,7 +39,7 @@ test('dismissed Latest is persisted, backed up, erased, and swipeable', () => {
   assert.match(app, /dismissedLatest,/); // JSON backup export
   assert.match(app, /backup\.dismissedLatest/);
   assert.match(app, /dismissedLatest = \{\}/); // erase all
-  assert.match(app, /aria-label="Dismiss from Latest episodes"/);
+  assert.match(app, /aria-label="Dismiss from \$\{esc\(dismissContext\)\}"/);
   assert.match(app, /Dismissed and marked played\./);
   assert.match(app, /actionLabel: 'Undo'/);
   assert.match(app, /filterDismissedLatest\(allLatest, dismissedLatest\)/);

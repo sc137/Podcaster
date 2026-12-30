@@ -195,7 +195,7 @@ select { font: inherit; padding: 8px; min-height: 44px; border-radius: 10px; bor
 .ep-icon.on { color: var(--ok); font-weight: 700; }
 .played .title { color: var(--muted); font-weight: 500; }
 
-/* Swipe-to-dismiss (Latest episodes only), per Modern Web Guidance
+/* Swipe-to-dismiss (Continue listening and Latest episodes), per Modern Web Guidance
    swipe-to-remove: a scroll-snap track with spacer | content | spacer.
    The ✕ button inside the row remains the keyboard/screen-reader
    alternative; swipe is never the only way to dismiss. */
