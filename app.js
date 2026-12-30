@@ -31,6 +31,7 @@ import { parseOPML, parseOPMLDocument, generateOPML, mergeSubscriptions, normali
 import { findAppleMatch, appleIdOf, mapAppleLookup, isCacheFresh } from './apple.js';
 import { createPodcastIndexClient } from './podcastindex.js';
 import { createRobotClient } from './robot.js';
+import { createMseLivePlayer } from './mse-live.js';
 import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
@@ -41,7 +42,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.14.4';
+const APP_VERSION = '1.15.0';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1684,6 +1685,21 @@ function destroyHls() {
     hlsInstance = null;
   }
 }
+
+// MSE live-radio session (mse-live.js), modeled on SomaFM's own
+// player: fetch with no Referer + MediaSource. The native element
+// path 403s on SomaFM's hotlink protection because Chrome does not
+// honor referrerpolicy for media loads; fetch does. One session at
+// a time on the shared element; destroyMse() runs wherever the
+// source changes (episode play, native attempt, pause, erase).
+let msePlayer = null;
+let mseReconnects = 0; // rapid-interruption guard, reset on long play
+function destroyMse() {
+  if (msePlayer) {
+    try { msePlayer.stop(); } catch { /* already stopped */ }
+    msePlayer = null;
+  }
+}
 function loadHlsScript() {
   if (window.Hls) return Promise.resolve(window.Hls);
   if (!hlsScriptPromise) {
@@ -1709,6 +1725,7 @@ const nativeHls = () => Boolean(
  */
 async function attachAudioSource(ep) {
   destroyHls();
+  destroyMse();
   if (!isHlsStream(ep.audioUrl, ep.audioType) || nativeHls()) {
     audio.src = ep.audioUrl;
     return;
@@ -1780,7 +1797,24 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
   loadChaptersForEpisode(current.ep);
   if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
   destroyHls();
-  const downloaded = ep.live ? null : await downloadGet(key);
+  destroyMse();
+  if (ep.live) {
+    // Podcast live items share the radio path: MSE first, native
+    // fallback, host rollover, diagnostics, guaranteed toast.
+    if (progress[key]) { delete progress[key]; saveProgress(); }
+    setMediaSession();
+    const ok = await playLiveWithFallbacks(current.ep);
+    const outcome = lastLiveOutcome?.key === key ? lastLiveOutcome.result : '';
+    if (!ok && outcome !== 'paused' && outcome !== 'superseded') {
+      toast('Live stream could not start. It may have ended, or the stream host is unreachable.', 6000);
+    }
+    setMediaSession();
+    persistNowPlaying();
+    updatePlayerUi();
+    render();
+    return;
+  }
+  const downloaded = await downloadGet(key);
   try {
     if (downloaded?.blob) {
       currentObjectUrl = URL.createObjectURL(downloaded.blob);
@@ -2153,6 +2187,80 @@ function liveCandidateUrls(ep) {
 }
 
 /**
+ * MSE attempt: fetch (no Referer — fetch honors referrerPolicy
+ * where the media element does not) into a MediaSource, like
+ * SomaFM's own player. MediaSource assignment is synchronous in
+ * the tap; first-chunk/playing waits are async. On success the
+ * session stays alive in msePlayer and interruptions reconnect.
+ */
+function attemptLiveUrlMse(ep, url, isCurrent = null) {
+  ep.audioUrl = url;
+  destroyHls();
+  destroyMse();
+  audio.preload = 'none';
+  try { audio.referrerPolicy = 'no-referrer'; } catch { /* older engines */ }
+  audio.playbackRate = 1;
+  applyVolume();
+  const key = episodeKey(ep);
+  const player = createMseLivePlayer(audio, {
+    onInterrupt: (reason) => handleMseInterrupt(key, url, reason),
+  });
+  if (!player.supported(url)) {
+    const err = new Error('MediaSource live playback is not supported for this stream in this browser.');
+    err.name = 'MseUnsupported';
+    err.mseFallback = true;
+    return Promise.reject(err);
+  }
+  msePlayer = player;
+  const started = player.start(icecastDirectUrl(url, Date.now(), navigator.userAgent));
+  // Surface fetch/HTTP/source failures promptly instead of waiting
+  // out the stall window; audibility still needs waitForPlayback.
+  const firstChunk = started.then(() => new Promise(() => {}));
+  return Promise.race([
+    playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent }),
+    firstChunk,
+  ]).then(() => {
+    if (msePlayer === player) player.markPlaying();
+    return true;
+  }).catch((e) => {
+    if (msePlayer === player) destroyMse();
+    throw e;
+  });
+}
+
+/**
+ * Mid-playback MSE interruption (stream ended, read error, 20s
+ * stall): reconnect on the next candidate host, silently, unless
+ * the user paused or rapid interruptions suggest a dead stream —
+ * then stop with a toast instead of looping forever.
+ */
+function handleMseInterrupt(key, failedUrl, reason) {
+  if (!current || episodeKey(current.ep) !== key || !current.ep.live) return;
+  if (audio.paused || liveAttemptInFlight) return;
+  const playedMs = msePlayer ? Date.now() - msePlayer.startedAt : 0;
+  mseReconnects = playedMs > 60_000 ? 1 : mseReconnects + 1;
+  destroyMse();
+  if (mseReconnects > 3) {
+    mseReconnects = 0;
+    toast('Live stream interrupted. It may have ended, or the connection dropped.', 6000);
+    updatePlayerUi();
+    syncPlaybackIndicators();
+    return;
+  }
+  const candidates = liveCandidateUrls(current.ep);
+  const startIndex = Math.max(0, candidates.indexOf(failedUrl) + 1) % Math.max(1, candidates.length);
+  playLiveWithFallbacks(current.ep, { startIndex }).then((ok) => {
+    const stillLoaded = current && episodeKey(current.ep) === key;
+    if (!ok && stillLoaded && !audio.paused) {
+      toast('Live stream interrupted. It may have ended, or the connection dropped.', 6000);
+    }
+    setMediaSession();
+    updatePlayerUi();
+    syncPlaybackIndicators();
+  });
+}
+
+/**
  * Point the element at one live URL and start playing. The src set
  * and play() call happen synchronously in the caller's tap handler
  * (no await before them) so iOS honors the user gesture; only the
@@ -2165,6 +2273,7 @@ function attemptLiveUrl(ep, url, isCurrent = null) {
     return attachAudioSource(ep).then(() => playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent }));
   }
   destroyHls();
+  destroyMse();
   // Safari: pre-append Icecast-KH's _ic2 cache-buster so the server
   // answers 200 directly instead of 302-redirecting the media
   // element (which stalls silent in Safari). Setting src already
@@ -2201,7 +2310,7 @@ let liveAttemptGeneration = 0;
  * (per-host result + duration, error name, ready/network state)
  * for Settings → Advanced → Diagnostics.
  */
-function playLiveWithFallbacks(ep) {
+function playLiveWithFallbacks(ep, { startIndex = 0 } = {}) {
   const key = episodeKey(ep);
   if (liveAttemptInFlight?.key === key) return liveAttemptInFlight.promise;
   const generation = ++liveAttemptGeneration;
@@ -2209,7 +2318,10 @@ function playLiveWithFallbacks(ep) {
     && current && episodeKey(current.ep) === key;
   let promise;
   promise = (async () => {
-    const candidates = liveCandidateUrls(ep);
+    const allCandidates = liveCandidateUrls(ep);
+    const candidates = startIndex > 0 && startIndex < allCandidates.length
+      ? [...allCandidates.slice(startIndex), ...allCandidates.slice(0, startIndex)]
+      : allCandidates;
     const hostsTried = [];
     const attempts = [];
     let lastError = null;
@@ -2219,58 +2331,79 @@ function playLiveWithFallbacks(ep) {
         if (!isCurrent()) { lastLiveOutcome = { key, result: 'superseded', at: Date.now() }; return false; }
         const host = streamHost(url);
         hostsTried.push(host);
-        const attemptStartedAt = Date.now();
-        try {
-          await attemptLiveUrl(ep, url, isCurrent);
-          attempts.push({
-            host, result: 'playing', errorName: '',
-            durationMs: Date.now() - attemptStartedAt,
-            readyState: audio.readyState, networkState: audio.networkState,
-          });
-          if (isCurrent()) {
-            lastLiveOutcome = { key, result: 'playing', at: Date.now() };
-            recordStreamDiagnostic({
-              at: new Date().toISOString(), title: ep.title, result: 'playing',
-              hostsTried, attempts, errorName: '',
+        // MSE first for radio streams (SomaFM + manual): fetch
+        // honors no-referrer where the media element does not, so
+        // hotlink-protected hosts connect. Native is the fallback
+        // when MSE/fetch cannot run (no CORS, unsupported type,
+        // HTTP error) — not after an MSE stall, where native
+        // would only stall longer. HLS stays native/hls.js.
+        const methods = isHlsStream(url, ep.audioType) ? ['native'] : ['mse', 'native'];
+        for (const method of methods) {
+          if (!isCurrent()) { lastLiveOutcome = { key, result: 'superseded', at: Date.now() }; return false; }
+          const attemptStartedAt = Date.now();
+          try {
+            if (method === 'mse') await attemptLiveUrlMse(ep, url, isCurrent);
+            else await attemptLiveUrl(ep, url, isCurrent);
+            attempts.push({
+              host, method, result: 'playing', errorName: '',
+              durationMs: Date.now() - attemptStartedAt,
               readyState: audio.readyState, networkState: audio.networkState,
             });
-          }
-          return true;
-        } catch (e) {
-          attempts.push({
-            host, result: 'failed', errorName: e?.name || 'Error',
-            durationMs: Date.now() - attemptStartedAt,
-            readyState: audio.readyState, networkState: audio.networkState,
-          });
-          lastError = e;
-          // Superseded by a newer attempt/episode: stop quietly,
-          // the newer loop owns the element and the diagnostic.
-          if (e?.name === 'SupersededError' || !isCurrent()) {
-            lastLiveOutcome = { key, result: 'superseded', at: Date.now() };
-            return false;
-          }
-          // Gesture lost (Safari autoplay block): every other host
-          // would be refused the same way. Stop now so the toast
-          // fires promptly and the next tap (URLs now known, so
-          // synchronous) can succeed.
-          if (e?.name === 'NotAllowedError') break;
-          // The user paused during connecting: stop, no toast.
-          if (e?.name === 'AbortError' && audio.paused) {
-            lastLiveOutcome = { key, result: 'paused', at: Date.now() };
-            recordStreamDiagnostic({
-              at: new Date().toISOString(), title: ep.title, result: 'paused',
-              hostsTried, attempts, errorName: 'AbortError',
-              readyState: audio.readyState, networkState: audio.networkState,
-            });
-            return false;
-          }
-          // AbortError while not paused is our own load()/src
-          // change interrupting play(), not a host failure: do
-          // not roll hosts for it. waitForPlayback already keeps
-          // waiting in that case, so reaching here means the
-          // element state changed under us — re-check once.
-          if (e?.name === 'AbortError' && !audio.paused && audio.currentTime > 0.2) {
+            if (isCurrent()) {
+              lastLiveOutcome = { key, result: 'playing', at: Date.now() };
+              recordStreamDiagnostic({
+                at: new Date().toISOString(), title: ep.title, result: 'playing',
+                hostsTried, attempts, errorName: '',
+                readyState: audio.readyState, networkState: audio.networkState,
+              });
+            }
             return true;
+          } catch (e) {
+            attempts.push({
+              host, method, result: 'failed', errorName: e?.name || 'Error',
+              durationMs: Date.now() - attemptStartedAt,
+              readyState: audio.readyState, networkState: audio.networkState,
+            });
+            lastError = e;
+            // Superseded by a newer attempt/episode: stop quietly,
+            // the newer loop owns the element and the diagnostic.
+            if (e?.name === 'SupersededError' || !isCurrent()) {
+              lastLiveOutcome = { key, result: 'superseded', at: Date.now() };
+              return false;
+            }
+            // Gesture lost (Safari autoplay block): every other host
+            // would be refused the same way. Stop now so the toast
+            // fires promptly and the next tap (URLs now known, so
+            // synchronous) can succeed.
+            if (e?.name === 'NotAllowedError') {
+              if (isCurrent()) {
+                lastLiveOutcome = { key, result: 'failed', at: Date.now() };
+                recordStreamDiagnostic({
+                  at: new Date().toISOString(), title: ep.title, result: 'failed',
+                  hostsTried, attempts, errorName: 'NotAllowedError',
+                  readyState: audio.readyState, networkState: audio.networkState,
+                });
+              }
+              return false;
+            }
+            // The user paused during connecting: stop, no toast.
+            if (e?.name === 'AbortError' && audio.paused) {
+              lastLiveOutcome = { key, result: 'paused', at: Date.now() };
+              recordStreamDiagnostic({
+                at: new Date().toISOString(), title: ep.title, result: 'paused',
+                hostsTried, attempts, errorName: 'AbortError',
+                readyState: audio.readyState, networkState: audio.networkState,
+              });
+              return false;
+            }
+            // AbortError while not paused is our own load()/src
+            // change interrupting play(), not a host failure.
+            if (e?.name === 'AbortError' && !audio.paused && audio.currentTime > 0.2) {
+              return true;
+            }
+            // MSE could not fetch/run: try native on this host.
+            // MSE stalled with data path open: next host instead.
+            if (method === 'mse' && !e?.mseFallback) break;
           }
         }
       }
@@ -2295,6 +2428,7 @@ function playLiveWithFallbacks(ep) {
 async function reloadCurrentSource(pos) {
   const key = episodeKey(current.ep);
   destroyHls();
+  destroyMse();
   const downloaded = current.ep.live ? null : await downloadGet(key);
   if (downloaded?.blob) {
     const stale = currentObjectUrl;
@@ -2573,12 +2707,19 @@ audio.addEventListener('timeupdate', () => {
   }
 });
 audio.addEventListener('play', () => { pausedAt = null; setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
-audio.addEventListener('pause', () => { if (!audio.ended) pausedAt = Date.now(); saveCurrentProgress(); setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
+audio.addEventListener('pause', () => {
+  if (!audio.ended) pausedAt = Date.now();
+  // Pausing radio stops the MSE fetch (resume rejoins at the live
+  // edge anyway). Only once playing: a pause event during the
+  // connecting attempt is handled by the attempt loop itself.
+  if (msePlayer?.playing) destroyMse();
+  saveCurrentProgress(); setMediaSession(); updatePlayerUi(); syncPlaybackIndicators();
+});
 audio.addEventListener('loadedmetadata', updatePlayerUi);
 audio.addEventListener('progress', updatePlayerUiThrottled);
 audio.addEventListener('error', () => {
   syncMediaSessionState();
-  if (current?.ep.live && !audio.paused) {
+  if (current?.ep.live && !audio.paused && !msePlayer && !liveAttemptInFlight) {
     toast('Live stream interrupted. It may have ended, or the connection dropped.', 5000);
   }
   updatePlayerUi();
@@ -2589,8 +2730,9 @@ audio.addEventListener('ended', async () => {
   syncMediaSessionState();
   if (current?.ep.live) {
     // A live stream ending is not an episode finishing: no played mark,
-    // no queue advance, no progress.
-    toast('Live stream ended.');
+    // no queue advance, no progress. MSE sessions reconnect via
+    // handleMseInterrupt instead of toasting here.
+    if (!msePlayer && !liveAttemptInFlight) toast('Live stream ended.');
     updatePlayerUi();
     render();
     return;
@@ -5923,6 +6065,8 @@ async function handleAction(action, el) {
     case 'clear-data': {
       if (!confirm('Erase all subscriptions, progress, queue, settings and downloads stored on this device? Export an OPML or JSON backup first if you want to keep them.')) break;
       cancelAllRetentionDeletes();
+      destroyMse();
+      destroyHls();
       audio.pause();
       current = null;
       pausedAt = null;

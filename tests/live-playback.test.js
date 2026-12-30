@@ -265,5 +265,5 @@ test('app wiring: Safari live fixes + toast outcome + coalesced taps', () => {
   assert.match(app, /liveAttemptInFlight\?\.key === episodeKey\(current\.ep\)\) \{/);
   assert.doesNotMatch(app, /liveAttemptInFlight\?\.key === key && audio\.paused/);
   // Gesture block stops host rollover immediately.
-  assert.match(app, /e\?\.name === 'NotAllowedError'\) break/);
+  assert.match(app, /e\?\.name === 'NotAllowedError'\) \{/);
 });

@@ -81,9 +81,14 @@ everyone.
   every stream host is kept as a fallback, so playback starts on tap
   and a slow or dead host rolls over to the next. A host is only
   given up on after 20 seconds with no data arriving. SomaFM's
-  128 kbps mount is tried before the 256 kbps one, and stream URLs
-  carry Icecast's cache-buster so Safari connects directly instead
-  of stalling on the server's redirect.
+  128 kbps mount is tried before the 256 kbps one. Playback copies
+  SomaFM's own player's approach: the stream is fetched with no
+  Referer (their hosts hotlink-block requests carrying one, and
+  browsers do not honor `referrerpolicy` on media elements) and
+  fed into a MediaSource buffer, with native element playback as
+  the fallback when a stream cannot be fetched that way (for
+  example, no CORS headers). Interrupted streams reconnect on the
+  next host automatically.
   Settings → Add a live stream by URL accepts any other internet-radio
   stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
   SomaFM station page. Subscribed streams live under Streams in your
@@ -566,6 +571,7 @@ data untouched) if a mixed old/new shell ever fails to boot.
 | `apple.js` | Pure Apple lookup mapping/feed-URL matching (browser + Node) |
 | `opml.js` | Pure OPML parse/generate/merge (browser + Node) |
 | `util.js` | Pure formatting/timecode helpers (browser + Node) |
+| `mse-live.js` | MSE live-radio playback: fetch + MediaSource, SomaFM-player style |
 | `sw.js` | Service worker: shell cache + background new-episode checks |
 | `manifest.webmanifest`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `icon.svg`, `icon-maskable.svg` | Installability and icons |
 | `examples/sample.opml` | Sample import file (four tech shows) |

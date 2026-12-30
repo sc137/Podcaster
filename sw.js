@@ -15,7 +15,7 @@
 // IndexedDB ('kv' store). Background check results are written to
 // kv/inbox for the app to pick up on next open.
 
-const CACHE = 'podcast-player-shell-v59';
+const CACHE = 'podcast-player-shell-v60';
 const SHELL = [
   './',
   'index.html',
@@ -27,6 +27,7 @@ const SHELL = [
   'podcastindex.js',
   'robot.js',
   'onboarding.js',
+  'mse-live.js',
   'manifest.webmanifest',
   'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
 ];

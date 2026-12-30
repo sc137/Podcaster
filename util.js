@@ -1444,7 +1444,7 @@ export function formatStreamDiagnostic(diag) {
   // each host stalled, errored, or was aborted, and how long it
   // was given — not just the final error name.
   const perHost = Array.isArray(diag.attempts) && diag.attempts.length
-    ? `; ${diag.attempts.map((a) => `${a.host}: ${a.result}`
+    ? `; ${diag.attempts.map((a) => `${a.host}${a.method ? ` (${a.method})` : ''}: ${a.result}`
       + `${a.errorName ? ` ${a.errorName}` : ''}`
       + `${Number.isFinite(a.durationMs) ? ` ${(a.durationMs / 1000).toFixed(1)}s` : ''}`).join(', ')}`
     : '';

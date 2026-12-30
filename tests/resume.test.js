@@ -40,7 +40,7 @@ test('diagnostic line carries result, strategy, states, error name', () => {
 
 test('pausedAt tracked on pause, cleared on play, restored counts as long-paused', () => {
   assert.match(app, /let pausedAt = null/);
-  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(!audio\.ended\) pausedAt = Date\.now\(\);/);
+  assert.match(app, /addEventListener\('pause', \(\) => \{[\s\S]*?if \(!audio\.ended\) pausedAt = Date\.now\(\);/);
   assert.match(app, /addEventListener\('play', \(\) => \{ pausedAt = null;/);
   assert.match(app, /pausedAt = Date\.now\(\) - 6000;/);
 });
