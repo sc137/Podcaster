@@ -57,7 +57,7 @@ test('app wiring: deep link, launch preference, gap monitor', () => {
   assert.match(app, /function openResumePlayer\(\{ attemptPlay = false \} = \{\}\)/);
   assert.match(app, /setSheetOpen\(true\);[\s\S]{0,200}\$\('#playBtn'\)\.focus\(\)/);
   assert.match(app, /if \(attemptPlay && audio\.paused\) resumePlayback\('app'\)/);
-  assert.match(app, /addEventListener\('hashchange', handleResumeHash\)/);
+  assert.match(app, /addEventListener\('hashchange'/);
   assert.match(app, /history\.replaceState\(null, '', location\.pathname \+ location\.search\)/);
   // Launch preference persisted in settings (so JSON backup carries
   // it), normalized on load and import, reset on erase.

@@ -180,7 +180,7 @@ test('app wiring: pre-resolved streams, synchronous play, fallbacks, SomaFM last
   assert.match(app, /formatStreamDiagnostic\(lastStreamDiagnostic\)/);
   // Discover order: Live, Trending, topics, SomaFM last.
   const discover = app.slice(app.indexOf('function discoverView()'));
-  const order = ['liveSectionHtml()', "'<h2>Trending</h2>'", 'Topics are editable', 'somaSectionHtml()']
+  const order = ['liveSectionHtml()', "sectionHeadHtml('trending')", 'Topics are editable', 'somaSectionHtml()']
     .map((needle) => discover.indexOf(needle));
   assert.ok(order.every((i) => i >= 0), `missing section: ${order}`);
   assert.deepEqual(order, [...order].sort((a, b) => a - b));

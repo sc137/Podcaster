@@ -332,6 +332,27 @@ export function parseResumeHash(hash) {
   return { resume: false, attemptPlay: false };
 }
 
+export const CATEGORY_PAGE_SIZE = 50;
+
+/** Parse a Discover category deep link: #/topic/<name>, #/trending,
+ * #/live, #/soma. Returns { kind, topic } or null. */
+export function parseCategoryHash(hash) {
+  const value = String(hash || '').replace(/^#\/?/, '');
+  if (value === 'trending' || value === 'live' || value === 'soma') {
+    return { kind: value, topic: '' };
+  }
+  const m = value.match(/^topic\/(.+)$/);
+  if (!m) return null;
+  try {
+    const topic = decodeURIComponent(m[1]).trim();
+    return topic ? { kind: 'topic', topic } : null;
+  } catch { return null; }
+}
+
+export function categoryHash(kind, topic = '') {
+  return kind === 'topic' ? `#/topic/${encodeURIComponent(topic)}` : `#/${kind}`;
+}
+
 export const EXECUTION_GAP_LOG_MAX = 20;
 export const EXECUTION_GAP_THRESHOLD_MS = 3000;
 

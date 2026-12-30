@@ -37,13 +37,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS, parseCategoryHash, categoryHash, CATEGORY_PAGE_SIZE } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.15.4';
+const APP_VERSION = '1.16.0';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -3005,6 +3005,7 @@ let route = { name: 'library' };
 const routeStack = [];
 let discoverState = { query: '', results: null, note: '', topics: new Map(), trending: null, trendingError: '', live: null, liveAt: 0, liveError: '', liveUpdatedAt: 0 };
 let showState = { show: null, data: null, error: '', loading: false };
+const categoryState = new Map(); // kind:topic -> {shows,note,error,loading}
 // Rendered episode rows on the show page, capped in pages of
 // EPISODE_PAGE_SIZE. Reset when a different show is opened; kept
 // across refresh/re-render of the same show.
@@ -3012,7 +3013,7 @@ let showEpisodePage = { feedUrl: '', visibleCount: EPISODE_PAGE_SIZE };
 let episodeState = { ep: null, show: null, notes: null, notesError: '', chapters: null, transcript: null, loadingNotes: false, focusNotes: false };
 
 function navigate(next, { replace = false } = {}) {
-  if (!replace && route.name !== next.name) routeStack.push(route);
+  if (!replace && JSON.stringify(route) !== JSON.stringify(next)) routeStack.push(route);
   route = next;
   render();
   window.scrollTo(0, 0);
@@ -3020,6 +3021,9 @@ function navigate(next, { replace = false } = {}) {
 
 function goBack() {
   route = routeStack.pop() || { name: 'library' };
+  if (route.name !== 'category' && parseCategoryHash(location.hash)) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// */ }
+  }
   render();
 }
 
@@ -3369,7 +3373,7 @@ function streamCard(stream) {
   </div>`;
 }
 function somaSectionHtml() {
-  const head = '<h2>SomaFM <span class="badge live-badge">● LIVE</span></h2>';
+  const head = sectionHeadHtml('soma', '', ' <span class="badge live-badge">● LIVE</span>');
   if (somaState.channels === null) return `${head}<p class="spinner">Loading SomaFM channels…</p>`;
   if (!somaState.channels.length) {
     return `${head}<p class="muted">SomaFM channels unavailable right now.${somaState.error ? ` (${esc(somaState.error)})` : ''}</p>`;
@@ -3584,7 +3588,9 @@ function liveCard(ep) {
 }
 function liveSectionHtml() {
   const live = discoverState.live;
-  const head = `<h2>Live now${live?.length ? ' <span class="badge live-badge">● LIVE</span>' : ''}
+  const head = `<h2 class="section-head"><button class="section-title" data-action="open-category" data-kind="live"
+      aria-label="See all live shows">Live now${live?.length ? ' <span class="badge live-badge">● LIVE</span>' : ''}</button>
+      <button class="see-all" data-action="open-category" data-kind="live">See all ›</button>
       <span style="float:right">${refreshButtonHtml('live', 'refresh-live')}</span></h2>`;
   const updated = discoverState.liveUpdatedAt
     ? `<p class="muted small live-updated">Live list updated ${esc(new Date(discoverState.liveUpdatedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}.</p>`
@@ -3662,6 +3668,93 @@ function libraryView() {
       </button>`).join('')}`;
 }
 
+
+// ------------------------------------------------------- category pages
+// Full-page view for a Discover row (topic / Trending / Live now /
+// SomaFM): heading or "See all" in Discover opens #/topic/<name>
+// (etc.) with up to CATEGORY_PAGE_SIZE shows as a list — subscribe
+// and play-latest actions match search results.
+function categoryTitle(kind, topic) {
+  return kind === 'topic' ? topic
+    : kind === 'trending' ? 'Trending'
+    : kind === 'live' ? 'Live now' : 'SomaFM';
+}
+function sectionHeadHtml(kind, topic, extra = '') {
+  const title = categoryTitle(kind, topic);
+  return `<h2 class="section-head"><button class="section-title" data-action="open-category"
+    data-kind="${esc(kind)}" data-topic="${esc(topic || '')}"
+    aria-label="See all ${esc(title)}">${esc(title)}${extra}</button>
+    <button class="see-all" data-action="open-category" data-kind="${esc(kind)}"
+    data-topic="${esc(topic || '')}">See all ›</button></h2>`;
+}
+async function loadCategory(kind, topic) {
+  const key = `${kind}:${topic || ''}`;
+  const existing = categoryState.get(key);
+  if (existing?.loading || existing?.shows) return;
+  categoryState.set(key, { shows: null, note: '', error: '', loading: true });
+  try {
+    if (kind === 'topic') {
+      const { shows, note } = await searchShows(topic, CATEGORY_PAGE_SIZE);
+      registerShows(shows);
+      categoryState.set(key, { shows, note, error: '', loading: false });
+    } else if (kind === 'trending') {
+      const shows = await trendingShows(CATEGORY_PAGE_SIZE);
+      registerShows(shows);
+      categoryState.set(key, { shows, note: '', error: '', loading: false });
+    } else if (kind === 'live') {
+      await loadLive({ force: true });
+      categoryState.set(key, { shows: discoverState.live || [], note: '', error: discoverState.liveError || '', loading: false });
+    } else {
+      const channels = await loadSomaChannels();
+      categoryState.set(key, { shows: channels || [], note: '', error: somaState.error || '', loading: false });
+    }
+  } catch (e) {
+    categoryState.set(key, { shows: [], note: '', error: e.message || 'Could not load this category.', loading: false });
+  }
+  if (route.name === 'category' && route.kind === kind && (route.topic || '') === (topic || '')) render();
+}
+function openCategory(kind, topic = '') {
+  try { history.pushState(null, '', categoryHash(kind, topic)); } catch { /* file:// */ }
+  navigate({ name: 'category', kind, topic });
+  loadCategory(kind, topic);
+}
+function categoryShowRow(show) {
+  return `
+    <div class="row" style="cursor:default">
+      <img src="${esc(pickArtwork(show.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
+      <button class="grow" style="border:0;background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit;padding:0"
+        data-action="open-show" data-feed="${esc(show.feedUrl)}">
+        <span class="title">${esc(show.title)}${liveForFeedId(show.feedId) ? '<span class="badge live-badge">● LIVE</span>' : ''}</span>
+        <span class="sub">${esc(show.author || '')}${show.episodeCount ? ` · ${show.episodeCount} episodes` : ''}</span>
+        ${show.description ? `<span class="desc">${esc(show.description)}</span>` : ''}
+      </button>
+      <span class="ep-actions">
+        <button class="ep-icon" data-action="play-latest-show" data-feed="${esc(show.feedUrl)}"
+          aria-label="Play latest episode of ${esc(show.title)}" title="Play latest episode">▶</button>
+        <button class="btn small ${isSubscribed(show.feedUrl) ? '' : 'primary'}" data-action="toggle-subscribe" data-feed="${esc(show.feedUrl)}">
+          ${isSubscribed(show.feedUrl) ? 'Subscribed' : 'Subscribe'}</button>
+      </span>
+    </div>`;
+}
+function categoryView() {
+  const { kind, topic } = route;
+  const title = categoryTitle(kind, topic);
+  const st = categoryState.get(`${kind}:${topic || ''}`);
+  let html = `<h2 class="category-title">${esc(title)}${kind === 'live' || kind === 'soma' ? ' <span class="badge live-badge">● LIVE</span>' : ''}</h2>`;
+  if (!st || st.loading) return html + '<p class="spinner" role="status">Loading…</p>';
+  if (st.note) html += `<div class="notice"><p style="margin:0">${esc(st.note)}</p></div>`;
+  if (!st.shows?.length) {
+    return html + `<p class="muted">${esc(st.error || 'Nothing found in this category right now.')}</p>
+      <div class="actions"><button class="btn" data-action="retry-category">Try again</button></div>`;
+  }
+  html += `<p class="muted small">${st.shows.length} ${kind === 'soma' ? 'channels' : kind === 'live' ? 'live shows' : 'shows'}</p>`;
+  if (kind === 'live') html += `<div class="cardgrid">${st.shows.map(liveCard).join('')}</div>`;
+  else if (kind === 'soma') html += `<div class="cardgrid">${st.shows.map(streamCard).join('')}</div>
+    <p class="muted small">Listener-supported internet radio from <a href="https://somafm.com" target="_blank" rel="noopener noreferrer">SomaFM</a>.</p>`;
+  else html += st.shows.map(categoryShowRow).join('');
+  return html;
+}
+
 function discoverView() {
   const { query, results, note, topics, trending, trendingError } = discoverState;
   let html = `
@@ -3678,23 +3771,12 @@ function discoverView() {
     }
     if (note) html += `<div class="notice"><p style="margin:0">${esc(note)}</p></div>`;
     html += results.length
-      ? results.map((show) => `
-        <div class="row" style="cursor:default">
-          <img src="${esc(pickArtwork(show.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
-          <button class="grow" style="border:0;background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit;padding:0"
-            data-action="open-show" data-feed="${esc(show.feedUrl)}">
-            <span class="title">${esc(show.title)}</span>
-            <span class="sub">${esc(show.author || '')}${show.episodeCount ? ` · ${show.episodeCount} episodes` : ''}</span>
-            ${show.description ? `<span class="desc">${esc(show.description)}</span>` : ''}
-          </button>
-          <button class="btn small ${isSubscribed(show.feedUrl) ? '' : 'primary'}" data-action="toggle-subscribe" data-feed="${esc(show.feedUrl)}">
-            ${isSubscribed(show.feedUrl) ? 'Subscribed' : 'Subscribe'}</button>
-        </div>`).join('')
+      ? results.map(categoryShowRow).join('')
       : (somaMatches.length ? '' : '<p class="muted">No shows found for that search.</p>');
     return html;
   }
   html += liveSectionHtml();
-  html += '<h2>Trending</h2>';
+  html += sectionHeadHtml('trending');
   if (trending?.length) {
     html += `<div class="hscroll" data-scroll-key="trending">${trending.map(showCard).join('')}</div>`;
   } else if (trendingError) {
@@ -3704,7 +3786,7 @@ function discoverView() {
   }
   for (const topic of settings.topics) {
     const shows = topics.get(topic);
-    html += `<h2>${esc(topic)}</h2>`;
+    html += sectionHeadHtml('topic', topic);
     if (shows?.length) html += `<div class="hscroll" data-scroll-key="topic:${esc(topic)}">${shows.map(showCard).join('')}</div>`;
     else if (shows) html += '<p class="muted">Nothing found.</p>';
     else html += '<p class="spinner">Loading…</p>';
@@ -5611,10 +5693,10 @@ function initSwipeRows() {
 }
 
 // ------------------------------------------------------------------ render
-const TITLES = { library: 'Podcasts', discover: 'Discover', downloads: 'Downloads', settings: 'Settings', show: 'Show', episode: 'Episode', onboarding: 'Welcome' };
+const TITLES = { library: 'Podcasts', discover: 'Discover', downloads: 'Downloads', settings: 'Settings', show: 'Show', episode: 'Episode', onboarding: 'Welcome', category: 'Discover' };
 
 function render() {
-  const tabForRoute = ['library', 'discover', 'downloads', 'settings'].includes(route.name) ? route.name : null;
+  const tabForRoute = route.name === 'category' ? 'discover' : ['library', 'discover', 'downloads', 'settings'].includes(route.name) ? route.name : null;
   document.querySelectorAll('.tab').forEach((tab) => {
     const active = tab.dataset.tab === tabForRoute;
     tab.classList.toggle('active', active);
@@ -5622,7 +5704,9 @@ function render() {
     else tab.removeAttribute('aria-current');
   });
   $('#backBtn').classList.toggle('hidden', routeStack.length === 0);
-  $('#appTitle').textContent = route.name === 'show' && showState.show
+  $('#appTitle').textContent = route.name === 'category'
+    ? categoryTitle(route.kind, route.topic)
+    : route.name === 'show' && showState.show
     ? showState.show.title
     : route.name === 'episode' && episodeState.show
       ? episodeState.show.title
@@ -5656,6 +5740,7 @@ function render() {
   viewEl.innerHTML = route.name === 'onboarding' ? onboardingView()
     : route.name === 'library' ? libraryView()
     : route.name === 'discover' ? discoverView()
+    : route.name === 'category' ? categoryView()
     : route.name === 'downloads' ? downloadsView()
     : route.name === 'settings' ? settingsView()
     : route.name === 'show' ? showView()
@@ -5712,6 +5797,26 @@ async function handleAction(action, el) {
       break;
     }
     case 'open-show': openShow(feed); break;
+    case 'open-category': openCategory(el.dataset.kind, el.dataset.topic || ''); break;
+    case 'retry-category': {
+      categoryState.delete(`${route.kind}:${route.topic || ''}`);
+      render();
+      loadCategory(route.kind, route.topic);
+      break;
+    }
+    case 'play-latest-show': {
+      const hint = showRegistry.get(feed) || { feedUrl: feed, title: feed };
+      el.disabled = true;
+      try {
+        const data = await loadShow(hint);
+        registerShows([data.show]);
+        if (data.episodes.length) await playEpisode(data.episodes[0], data.show);
+        else toast('No episodes found for this show.', 5000, { error: true });
+      } catch (e) {
+        toast(`Could not load the latest episode (${e.message}).`, 6000, { error: true });
+      } finally { el.disabled = false; render(); }
+      break;
+    }
     case 'open-episode': {
       const entry = episodeRegistry.get(key);
       if (entry) openEpisode(entry.ep, entry.show);
@@ -6296,14 +6401,18 @@ document.addEventListener('submit', async (e) => {
     render();
   }
   if (e.target.id === 'onboardTopicForm') {
-    captureOnboardingInputs();
     for (const topic of parseTopicInput($('#onboardCustomTopic').value)) {
       onboardingState.topics.add(topic);
     }
     onboardingState.customTopic = '';
     onboardingState.topicError = '';
+    // Clear the live input before render: render() preserves
+    // in-progress typing by id and would restore the just-added
+    // topic text over the cleared state.
+    $('#onboardCustomTopic').value = '';
     render();
-    $('#onboardCustomTopic')?.focus();
+    const input = $('#onboardCustomTopic');
+    if (input) { input.value = ''; input.focus(); }
     return;
   }
   if (e.target.id === 'opmlUrlForm') {
@@ -6525,7 +6634,14 @@ function handleResumeHash() {
   try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// */ }
   return openResumePlayer({ attemptPlay });
 }
-window.addEventListener('hashchange', handleResumeHash);
+window.addEventListener('hashchange', () => {
+  if (handleResumeHash()) return;
+  const cat = parseCategoryHash(location.hash);
+  if (cat && !(route.name === 'category' && route.kind === cat.kind && (route.topic || '') === cat.topic)) {
+    navigate({ name: 'category', kind: cat.kind, topic: cat.topic });
+    loadCategory(cat.kind, cat.topic);
+  }
+});
 
 // Esc closes the player sheet; Tab stays inside it while open.
 document.addEventListener('keydown', (e) => {
@@ -6668,7 +6784,14 @@ async function init() {
   render();
   // #resume deep link wins over the launch preference; neither
   // fires on ordinary visibility returns, only on launch.
-  if (!handleResumeHash() && current && route.name !== 'onboarding') {
+  const initialCategory = parseCategoryHash(location.hash);
+  if (initialCategory && route.name !== 'onboarding') {
+    routeStack.push({ name: 'discover' });
+    route = { name: 'category', kind: initialCategory.kind, topic: initialCategory.topic };
+    render();
+    loadCategory(initialCategory.kind, initialCategory.topic);
+    loadDiscover();
+  } else if (!handleResumeHash() && current && route.name !== 'onboarding') {
     if (settings.launchPreference === 'show-current') openResumePlayer();
     else if (settings.launchPreference === 'show-and-resume') openResumePlayer({ attemptPlay: true });
   }

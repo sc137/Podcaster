@@ -92,7 +92,8 @@ everyone.
 
 - **Discover** — search for shows, browse trending podcasts, and explore
   topic rows you choose during setup (technology, artificial intelligence,
-  cyber security, macOS, and TWiT by default; editable in Settings).
+  cyber security, macOS, and TWiT by default; editable in Settings). Tap a row heading or **See all** for a full page of up to 50 shows in that category (topics, Trending, Live now, and SomaFM).
+
 - **Live shows** — a "Live now" row in Discover lists podcast streams
   that are on the air right now (Podcasting 2.0 live items, via Podcast
   Robot); tap a show to open its page, or the play button to listen in
