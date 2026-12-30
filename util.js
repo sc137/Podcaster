@@ -309,6 +309,130 @@ export function resumeDecision({ pausedMs = null, readyState = 0, networkState =
   return { strategy: 'plain', reason: 'recent pause, data buffered' };
 }
 
+/**
+ * Call media.play() and wait until playback actually starts.
+ *
+ * The play() promise alone is not a reliable signal for a slow
+ * Icecast stream: on iOS it can pend for many seconds while the
+ * host connects (readyState 1, networkState 2), and the old
+ * Promise.race stall watch then rolled to the next host, whose
+ * load() aborted the still-pending play() — so every host
+ * "failed" and the final diagnostic masked the real stall as
+ * AbortError (user report 2026-12-29, Groove Salad, all four
+ * SomaFM hosts). Instead:
+ *
+ * - Success is the 'playing' event, or 'canplay' / a resolved
+ *   play() while not paused with data ready.
+ * - An AbortError rejection is not final while the element is
+ *   not paused: it means a load()/src change interrupted play(),
+ *   and playback may still start. It only fails the wait when
+ *   the element is actually paused (the user paused).
+ * - The stall deadline is timeoutMs of *no progress* — readyState,
+ *   buffered end, or currentTime advancing resets it — capped at
+ *   maxMs total. A host is only declared stalled when nothing
+ *   has moved for the whole window.
+ * - An 'error' event fails immediately; isCurrent() returning
+ *   false (a newer attempt superseded this one on the shared
+ *   element) rejects as SupersededError so stale waits never
+ *   claim the new attempt's events.
+ *
+ * All listeners/timers are removed on settle, so a later host's
+ * load() aborting this play() cannot leak into the next attempt.
+ */
+export function waitForPlayback(media, timeoutMs = 3000, { maxMs = null, isCurrent = null } = {}) {
+  const capMs = Math.max(timeoutMs, maxMs ?? timeoutMs * 3);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const startedAt = Date.now();
+    let lastProgressAt = startedAt;
+    const progressSignature = () => {
+      let bufferedEnd = 0;
+      try {
+        if (media.buffered?.length) bufferedEnd = media.buffered.end(media.buffered.length - 1);
+      } catch { /* buffered ranges can throw mid-load */ }
+      return [media.readyState || 0, Math.round(bufferedEnd * 10), Math.round((media.currentTime || 0) * 10)].join(':');
+    };
+    let signature = progressSignature();
+    const noteProgress = () => {
+      const next = progressSignature();
+      if (next !== signature) {
+        signature = next;
+        lastProgressAt = Date.now();
+      }
+    };
+    const cleanup = () => {
+      clearInterval(timer);
+      for (const [type, fn] of listeners) media.removeEventListener(type, fn);
+    };
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const fail = (name, message) => {
+      const err = new Error(message);
+      err.name = name;
+      settle(reject, err);
+    };
+    const succeed = () => settle(resolve, true);
+    const onPlaying = () => succeed();
+    const onCanPlay = () => { noteProgress(); if (!media.paused) succeed(); };
+    const onProgress = () => noteProgress();
+    const onError = () => {
+      const code = media.error?.code;
+      const names = { 1: 'MediaAborted', 2: 'MediaNetworkError', 3: 'MediaDecodeError', 4: 'NotSupportedError' };
+      fail(names[code] || 'MediaError', `Media error${code ? ` (code ${code})` : ''}.`);
+    };
+    const listeners = [
+      ['playing', onPlaying],
+      ['canplay', onCanPlay],
+      ['progress', onProgress],
+      ['loadedmetadata', onProgress],
+      ['loadeddata', onProgress],
+      ['timeupdate', onProgress],
+      ['error', onError],
+    ];
+    for (const [type, fn] of listeners) media.addEventListener(type, fn);
+    const tickMs = Math.min(1000, Math.max(10, Math.round(timeoutMs / 10)));
+    const timer = setInterval(() => {
+      if (isCurrent && !isCurrent()) {
+        fail('SupersededError', 'A newer playback attempt superseded this one.');
+        return;
+      }
+      noteProgress();
+      if (!media.paused && media.readyState >= 3) { succeed(); return; }
+      const now = Date.now();
+      if (now - lastProgressAt >= timeoutMs || now - startedAt >= capMs) {
+        fail('StallTimeout', 'Playback stalled with no progress.');
+      }
+    }, tickMs);
+    let playPromise;
+    try {
+      playPromise = media.play();
+    } catch (e) {
+      settle(reject, e);
+      return;
+    }
+    playPromise?.then(() => {
+      // Resolved play() with data ready is success; resolved but
+      // still connecting (slow Icecast) keeps waiting for the
+      // playing/canplay event or the no-progress deadline.
+      if (!media.paused && media.readyState >= 2) succeed();
+      else noteProgress();
+    }, (e) => {
+      if (e?.name === 'AbortError' && !media.paused) {
+        // Interrupted by a load()/src change, not by the user:
+        // playback may still start, so keep waiting. If it never
+        // does, the deadline reports StallTimeout, not AbortError.
+        noteProgress();
+        return;
+      }
+      settle(reject, e);
+    });
+  });
+}
+
 /** One-line resume diagnostic for Settings → About (screenshot-able). */
 export function formatResumeDiagnostic(diag) {
   if (!diag) return 'Last resume: none recorded yet.';
@@ -1249,8 +1373,16 @@ export function formatStreamDiagnostic(diag) {
   const when = diag.at ? new Date(diag.at).toLocaleString() : 'unknown time';
   const hosts = (diag.hostsTried || []).join(', ') || 'no host';
   const err = diag.errorName ? `, error ${diag.errorName}` : '';
+  // Per-host outcome + duration, so a screenshot shows whether
+  // each host stalled, errored, or was aborted, and how long it
+  // was given — not just the final error name.
+  const perHost = Array.isArray(diag.attempts) && diag.attempts.length
+    ? `; ${diag.attempts.map((a) => `${a.host}: ${a.result}`
+      + `${a.errorName ? ` ${a.errorName}` : ''}`
+      + `${Number.isFinite(a.durationMs) ? ` ${(a.durationMs / 1000).toFixed(1)}s` : ''}`).join(', ')}`
+    : '';
   return `Last stream attempt: ${diag.result || 'unknown'} at ${when} `
-    + `(${diag.title || 'stream'}; hosts tried: ${hosts}; `
+    + `(${diag.title || 'stream'}; hosts tried: ${hosts}${perHost}; `
     + `readyState ${diag.readyState}, networkState ${diag.networkState}${err}).`;
 }
 

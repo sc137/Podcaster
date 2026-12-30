@@ -51,7 +51,7 @@ test('resume: decision-driven, gesture prime, 3s stall watch, diagnostic recorde
   const resume = app.slice(app.indexOf('function resumePlayback('),
     app.indexOf('async function playNextInQueue()'));
   assert.ok(resume.indexOf('prime = audio.play()') < resume.indexOf('resumeInFlight = (async'));
-  assert.match(app, /function playWithStallWatch\(timeoutMs = 3000\)/);
+  assert.match(app, /function playWithStallWatch\(timeoutMs = 3000, \{ maxMs = null, isCurrent = null \} = \{\}\)/);
   assert.match(resume, /diag\.strategy = 'plain→reload'/);
   assert.match(resume, /recordResumeDiagnostic\(diag\)/);
   assert.match(app, /LS\.set\('lastResumeDiagnostic', diag\)/);

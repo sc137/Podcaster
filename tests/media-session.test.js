@@ -63,7 +63,8 @@ test('resume recovers once: rejection/stall reloads source at position', () => {
   // Toast only after the retry fails.
   assert.match(app, /Playback could not resume/);
   // Mini-player toggle and same-episode tap share the recovery path.
-  assert.match(app, /async function togglePlay\(\) \{\n  if \(!current\) return;\n  if \(audio\.paused \|\| audio\.ended\) \{\n    await resumePlayback\(\);/);
+  assert.match(app, /async function togglePlay\(\) \{\n  if \(!current\) return;/);
+  assert.match(app, /if \(audio\.paused \|\| audio\.ended\) \{\n    await resumePlayback\(\);/);
 });
 
 test('pause paths never unload src (sleep timer, ended, queue empty)', () => {

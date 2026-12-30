@@ -79,7 +79,8 @@ everyone.
   Library, and search finds channels by name or genre (try "groove
   salad" or "ambient"). Channel playlists are resolved in advance and
   every stream host is kept as a fallback, so playback starts on tap
-  and a slow or dead host rolls over to the next.
+  and a slow or dead host rolls over to the next. A host is only
+  given up on after 20 seconds with no data arriving.
   Settings → Add a live stream by URL accepts any other internet-radio
   stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
   SomaFM station page. Subscribed streams live under Streams in your

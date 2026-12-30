@@ -170,8 +170,8 @@ test('app wiring: pre-resolved streams, synchronous play, fallbacks, SomaFM last
   assert.match(app, /prefetchStreamUrls\(somaState\.channels\)/);
   assert.match(app, /prefetchStreamUrls\(\[record\]\)/);
   assert.match(app, /prefetchStreamUrls\(streams\)/);
-  // Known URLs start synchronously; fallbacks with a 15s stall window.
-  assert.match(app, /const LIVE_STALL_MS = 15_000/);
+  // Known URLs start synchronously; fallbacks with a 20s no-progress window.
+  assert.match(app, /const LIVE_STALL_MS = 20_000/);
   assert.match(app, /playLiveWithFallbacks/);
   assert.match(app, /attemptLiveUrl/);
   assert.doesNotMatch(app, /audioUrl = await resolveStreamUrl\(stream\)/);

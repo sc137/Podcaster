@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.14.2';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1841,6 +1841,15 @@ function saveCurrentProgress() {
 
 async function togglePlay() {
   if (!current) return;
+  // Connecting to a live stream: a second tap waits for the
+  // in-flight attempt instead of starting a competing resume
+  // (whose load() would abort the first attempt's play()).
+  if (current.ep.live && liveAttemptInFlight?.key === episodeKey(current.ep) && audio.paused) {
+    await liveAttemptInFlight.promise;
+    updatePlayerUi();
+    syncPlaybackIndicators();
+    return;
+  }
   if (audio.paused || audio.ended) {
     await resumePlayback();
   } else {
@@ -2109,30 +2118,25 @@ async function restoreNowPlaying() {
   updatePlayerUi();
 }
 
-// play() that also fails on a stall: after a long pause/background
-// iOS may leave the element with a dead network stream or revoked
-// blob URL, where play() either rejects or pends forever with
-// readyState stuck low. Bound the wait so resume can reload.
-function playWithStallWatch(timeoutMs = 3000) {
-  return Promise.race([
-    audio.play(),
-    new Promise((_, reject) => setTimeout(() => {
-      if (audio.paused) {
-        const err = new Error('Playback stalled.');
-        err.name = 'StallTimeout';
-        reject(err);
-      }
-    }, timeoutMs)),
-  ]).then(() => {
-    if (audio.paused) throw new Error('Playback did not start.');
-  });
+// play() that waits for playback to actually start, failing only
+// on a real stall: timeoutMs with no progress (readyState,
+// buffered end, currentTime all frozen), capped at maxMs. The
+// old Promise.race watch rejected while a slow Icecast play()
+// was still pending; the fallback loop's next load() then
+// aborted that play(), every host "failed", and the diagnostic
+// masked the stall as AbortError (Groove Salad, 2026-12-29).
+// waitForPlayback (util.js) resolves on playing/canplay, treats
+// AbortError as non-final while not paused, and cleans up its
+// listeners/timers so attempts cannot abort each other.
+function playWithStallWatch(timeoutMs = 3000, { maxMs = null, isCurrent = null } = {}) {
+  return waitForPlayback(audio, timeoutMs, { maxMs, isCurrent });
 }
 
-// Icecast hosts can take seconds to deliver first audio; the 3s
-// stall watch that suits episode resume declared SomaFM dead while
-// it was still connecting (user report 2026-12-29). Live/radio
-// attempts get 15s, then the next playlist host is tried.
-const LIVE_STALL_MS = 15_000;
+// Icecast hosts can take seconds to deliver first audio. Live/
+// radio attempts get 20s of no progress (60s cap while data is
+// still arriving), then the next playlist host is tried.
+const LIVE_STALL_MS = 20_000;
+const LIVE_MAX_MS = 60_000;
 
 function recordStreamDiagnostic(diag) {
   lastStreamDiagnostic = diag;
@@ -2151,55 +2155,114 @@ function liveCandidateUrls(ep) {
  * returned promise is async. HLS via hls.js is the exception — it
  * needs its script/manifest — and falls back to attachAudioSource.
  */
-function attemptLiveUrl(ep, url) {
+function attemptLiveUrl(ep, url, isCurrent = null) {
   ep.audioUrl = url;
   if (isHlsStream(url, ep.audioType) && !nativeHls()) {
-    return attachAudioSource(ep).then(() => playWithStallWatch(LIVE_STALL_MS));
+    return attachAudioSource(ep).then(() => playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent }));
   }
   destroyHls();
   audio.src = url;
   try { audio.load(); } catch { /* element not ready */ }
   audio.playbackRate = 1;
   applyVolume();
-  return playWithStallWatch(LIVE_STALL_MS);
+  return playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent });
 }
+
+// One live attempt loop at a time on the shared element. A second
+// tap while connecting (mini-player, sheet, stream card) used to
+// start a competing loop whose load() aborted the first loop's
+// pending play() — AbortError on every host. Same-episode calls
+// coalesce onto the in-flight attempt; a different episode
+// supersedes it via the generation counter, and the stale wait
+// rejects as SupersededError instead of claiming new events.
+let liveAttemptInFlight = null; // { key, promise }
+let liveAttemptGeneration = 0;
 
 /**
  * Try each candidate host until one plays. First attempt starts
  * synchronously (see attemptLiveUrl); later attempts follow an
- * error/stall. Records a diagnostic (hosts tried, error name,
- * ready/network state) for Settings → Advanced → Diagnostics.
+ * error event or a no-progress stall only. Records a diagnostic
+ * (per-host result + duration, error name, ready/network state)
+ * for Settings → Advanced → Diagnostics.
  */
-async function playLiveWithFallbacks(ep) {
-  const candidates = liveCandidateUrls(ep);
-  const hostsTried = [];
-  let lastError = null;
-  setResumeBusy(true);
-  try {
-    for (const url of candidates) {
-      hostsTried.push(streamHost(url));
-      try {
-        await attemptLiveUrl(ep, url);
+function playLiveWithFallbacks(ep) {
+  const key = episodeKey(ep);
+  if (liveAttemptInFlight?.key === key) return liveAttemptInFlight.promise;
+  const generation = ++liveAttemptGeneration;
+  const isCurrent = () => generation === liveAttemptGeneration
+    && current && episodeKey(current.ep) === key;
+  let promise;
+  promise = (async () => {
+    const candidates = liveCandidateUrls(ep);
+    const hostsTried = [];
+    const attempts = [];
+    let lastError = null;
+    setResumeBusy(true);
+    try {
+      for (const url of candidates) {
+        if (!isCurrent()) return false;
+        const host = streamHost(url);
+        hostsTried.push(host);
+        const attemptStartedAt = Date.now();
+        try {
+          await attemptLiveUrl(ep, url, isCurrent);
+          attempts.push({
+            host, result: 'playing', errorName: '',
+            durationMs: Date.now() - attemptStartedAt,
+            readyState: audio.readyState, networkState: audio.networkState,
+          });
+          if (isCurrent()) {
+            recordStreamDiagnostic({
+              at: new Date().toISOString(), title: ep.title, result: 'playing',
+              hostsTried, attempts, errorName: '',
+              readyState: audio.readyState, networkState: audio.networkState,
+            });
+          }
+          return true;
+        } catch (e) {
+          attempts.push({
+            host, result: 'failed', errorName: e?.name || 'Error',
+            durationMs: Date.now() - attemptStartedAt,
+            readyState: audio.readyState, networkState: audio.networkState,
+          });
+          lastError = e;
+          // Superseded by a newer attempt/episode: stop quietly,
+          // the newer loop owns the element and the diagnostic.
+          if (e?.name === 'SupersededError' || !isCurrent()) return false;
+          // The user paused during connecting: stop, no toast.
+          if (e?.name === 'AbortError' && audio.paused) {
+            recordStreamDiagnostic({
+              at: new Date().toISOString(), title: ep.title, result: 'paused',
+              hostsTried, attempts, errorName: 'AbortError',
+              readyState: audio.readyState, networkState: audio.networkState,
+            });
+            return false;
+          }
+          // AbortError while not paused is our own load()/src
+          // change interrupting play(), not a host failure: do
+          // not roll hosts for it. waitForPlayback already keeps
+          // waiting in that case, so reaching here means the
+          // element state changed under us — re-check once.
+          if (e?.name === 'AbortError' && !audio.paused && audio.readyState >= 3) {
+            return true;
+          }
+        }
+      }
+      if (isCurrent()) {
         recordStreamDiagnostic({
-          at: new Date().toISOString(), title: ep.title, result: 'playing',
-          hostsTried, errorName: '',
+          at: new Date().toISOString(), title: ep.title, result: 'failed',
+          hostsTried, attempts, errorName: lastError?.name || 'Error',
           readyState: audio.readyState, networkState: audio.networkState,
         });
-        return true;
-      } catch (e) {
-        lastError = e;
-        if (!current || episodeKey(current.ep) !== episodeKey(ep)) return false;
       }
+      return false;
+    } finally {
+      if (liveAttemptInFlight?.promise === promise) liveAttemptInFlight = null;
+      if (generation === liveAttemptGeneration) setResumeBusy(false);
     }
-    recordStreamDiagnostic({
-      at: new Date().toISOString(), title: ep.title, result: 'failed',
-      hostsTried, errorName: lastError?.name || 'Error',
-      readyState: audio.readyState, networkState: audio.networkState,
-    });
-    return false;
-  } finally {
-    setResumeBusy(false);
-  }
+  })();
+  liveAttemptInFlight = { key, promise };
+  return promise;
 }
 
 async function reloadCurrentSource(pos) {
@@ -2318,7 +2381,7 @@ function resumePlayback(source = 'app') {
     try {
       if (current.ep.live) {
         // Radio/live: try the loaded host, then every playlist
-        // fallback, 15s stall window each — a single slow/dead
+        // fallback, 20s no-progress window each — a single slow/dead
         // icecast host must not read as "stream ended".
         const ok = await playLiveWithFallbacks(current.ep);
         if (!ok) {
@@ -2353,7 +2416,7 @@ function resumePlayback(source = 'app') {
           : diag.errorName === 'StallTimeout'
             ? 'the stream did not respond'
             : 'check your connection and try again';
-      toast(current.ep.live
+      if (!(current.ep.live && lastStreamDiagnostic?.result === 'paused')) toast(current.ep.live
         ? 'Live stream could not restart. It may have ended, or the stream host is unreachable.'
         : `Playback could not resume (${diag.errorName}): ${reason}.`, 6000);
       return false;
@@ -2365,7 +2428,9 @@ function resumePlayback(source = 'app') {
         diag.errorName = lastError?.name || '';
       }
       recordResumeDiagnostic(diag);
-      setResumeBusy(false);
+      // A newer live attempt may still be connecting; it owns the
+      // busy state and clears it in its own finally.
+      if (!liveAttemptInFlight) setResumeBusy(false);
       setMediaSession();
       updatePlayerUi();
       syncPlaybackIndicators();
@@ -2936,10 +3001,14 @@ function streamShow(stream) {
  * Start a stream whose URLs are already resolved. Everything up to
  * play() is synchronous in the tap handler (src set inside
  * playLiveWithFallbacks → attemptLiveUrl), preserving iOS's
- * user-gesture allowance. Host fallbacks + 15s stall windows are
+ * user-gesture allowance. Host fallbacks + no-progress stall windows are
  * handled there; busy state shows while connecting.
  */
 function startStream(stream, urls) {
+  if (liveAttemptInFlight?.key === `stream:${stream.id}`
+    && current && episodeKey(current.ep) === `stream:${stream.id}`) {
+    return liveAttemptInFlight.promise;
+  }
   saveCurrentProgress();
   const ep = streamEpisode(stream, urls);
   current = { ep: snapshotEpisode(ep), show: snapshotShow(streamShow(stream)) };
@@ -2953,7 +3022,7 @@ function startStream(stream, urls) {
   render();
   const attempt = playLiveWithFallbacks(current.ep);
   attempt.then(async (ok) => {
-    if (!ok) {
+    if (!ok && lastStreamDiagnostic?.result !== 'paused') {
       toast('Live stream could not start. It may have ended, or the stream host is unreachable.', 6000);
     }
     setMediaSession();
@@ -2966,7 +3035,15 @@ function startStream(stream, urls) {
 
 async function playStream(stream) {
   const key = `stream:${stream.id}`;
-  if (current && episodeKey(current.ep) === key) { togglePlay(); render(); return; }
+  if (current && episodeKey(current.ep) === key) {
+    if (liveAttemptInFlight?.key === key && audio.paused) {
+      await liveAttemptInFlight.promise;
+    } else {
+      togglePlay();
+    }
+    render();
+    return;
+  }
   const known = normalizeStreamUrls(stream.streamUrls, stream.streamUrl);
   if (known.length) {
     // Synchronous path: no await before src/play().
