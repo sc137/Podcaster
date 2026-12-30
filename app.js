@@ -36,13 +36,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.15.1';
+const APP_VERSION = '1.15.2';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1381,6 +1381,42 @@ let resumeBusy = false; // a resume/recovery attempt is in flight
 let lastResumeDiagnostic = LS.get('lastResumeDiagnostic', null);
 let lastMediaSessionPlayAt = LS.get('lastMediaSessionPlayAt', null);
 let lastStreamDiagnostic = LS.get('lastStreamDiagnostic', null);
+let audioSessionLog = normalizeAudioSessionLog(LS.get('audioSessionLog', []));
+
+// Audio Session API (Safari 17+): classify as 'playback' — this is a
+// dedicated podcast/radio player. Experiment per Astra review
+// 2026-12-29 / WebKit bug 323022: explicit 'playback' may improve
+// interruption/background recovery. It does not guarantee Now
+// Playing retention: WebKit releases its audible-activity process
+// assertion ~10s after audio stops (audibleActivityClearDelay).
+function configureAudioSession() {
+  if (!('audioSession' in navigator)) return;
+  try { navigator.audioSession.type = 'playback'; } catch { /* unsupported value */ }
+}
+configureAudioSession();
+
+function recordAudioSessionTransition(event) {
+  const session = 'audioSession' in navigator ? navigator.audioSession : null;
+  audioSessionLog = normalizeAudioSessionLog([...audioSessionLog, {
+    at: new Date().toISOString(),
+    event,
+    audioSessionType: session?.type || 'unsupported',
+    audioSessionState: session?.state || 'unsupported',
+    mediaSessionState: 'mediaSession' in navigator ? navigator.mediaSession.playbackState : 'unsupported',
+    visibility: document.visibilityState,
+    paused: audio.paused,
+    readyState: audio.readyState,
+    networkState: audio.networkState,
+    position: Number.isFinite(audio.currentTime) ? Math.round(audio.currentTime) : 0,
+  }]);
+  LS.set('audioSessionLog', audioSessionLog);
+}
+if ('audioSession' in navigator) {
+  try {
+    navigator.audioSession.addEventListener('statechange',
+      () => recordAudioSessionTransition('audio-session-change'));
+  } catch { /* older engines */ }
+}
 let currentObjectUrl = null;
 let sleepTimerId = null;
 let sleepAtEpisodeEnd = false;
@@ -2048,6 +2084,7 @@ function syncMediaSessionState() {
       hasCurrent: Boolean(current),
       paused: audio.paused,
       ended: audio.ended,
+      hasError: Boolean(audio.error),
     });
   } catch { /* older Safari: playbackState is read-only there */ }
 }
@@ -2153,8 +2190,8 @@ async function restoreNowPlaying() {
   audio.addEventListener('loadedmetadata', onMeta);
   // Loaded and paused, session asserted — no autoplay. If the user
   // then gets in the car, the play command lands here. Count it as
-  // long-paused: the stream connection is certainly stale, so the
-  // first resume reloads the source instead of plain play().
+  // long-paused for the diagnostic; resume still goes plain if the
+  // restored source is buffered and healthy.
   pausedAt = Date.now() - 6000;
   setMediaSession();
   updatePlayerUi();
@@ -2501,13 +2538,12 @@ function recordResumeDiagnostic(diag) {
  * Resume the loaded episode from mini-player, sheet, episode page,
  * lock screen, Control Center or car — one shared path.
  *
- * iOS drops a paused web-audio stream within seconds, so a resume
- * after more than ~5s (or with little buffered / no source) skips
- * plain play() and reloads the source first, seeks to the saved
- * position and plays. A synchronous prime play() inside the tap
- * keeps iOS's user-gesture allowance for the reload's play() call.
- * Plain attempts get 3s before reload-retry; every attempt records
- * a diagnostic shown in Settings → About.
+ * A healthy buffered source resumes plain however long the pause;
+ * little buffered / no source / error reloads the source first,
+ * seeks to the saved position and plays. A synchronous prime play()
+ * inside the tap keeps iOS's user-gesture allowance for the reload
+ * path's play() call. Plain attempts get 3s before reload-retry;
+ * every attempt records a diagnostic in Advanced → Diagnostics.
  */
 function resumePlayback(source = 'app') {
   if (!current) return Promise.resolve(false);
@@ -2521,6 +2557,7 @@ function resumePlayback(source = 'app') {
       readyState: audio.readyState,
       networkState: audio.networkState,
       ended: audio.ended,
+      hasError: Boolean(audio.error),
     });
   const diag = {
     at: new Date(startedAt).toISOString(),
@@ -2719,8 +2756,10 @@ audio.addEventListener('timeupdate', () => {
     } catch { /* not supported everywhere */ }
   }
 });
+audio.addEventListener('playing', () => recordAudioSessionTransition('playing'));
 audio.addEventListener('play', () => { pausedAt = null; setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
 audio.addEventListener('pause', () => {
+  recordAudioSessionTransition('pause');
   if (!audio.ended) pausedAt = Date.now();
   // Pausing radio stops the MSE fetch (resume rejoins at the live
   // edge anyway). Only once playing: a pause event during the
@@ -2765,14 +2804,15 @@ audio.addEventListener('ended', async () => {
 });
 window.addEventListener('beforeunload', saveCurrentProgress);
 document.addEventListener('visibilitychange', () => {
+  recordAudioSessionTransition('visibility-change');
   if (document.hidden) saveCurrentProgress();
   // Re-assert metadata/handlers/playbackState on both transitions:
   // backgrounding is exactly when iOS may drop the session, and
   // foregrounding after a failed resume is the recovery point.
   setMediaSession();
 });
-window.addEventListener('pageshow', () => setMediaSession());
-window.addEventListener('pagehide', () => { saveCurrentProgress(); setMediaSession(); });
+window.addEventListener('pageshow', () => { recordAudioSessionTransition('pageshow'); setMediaSession(); });
+window.addEventListener('pagehide', () => { recordAudioSessionTransition('pagehide'); saveCurrentProgress(); setMediaSession(); });
 
 function skipLabels() {
   $('#miniBack').textContent = `↺${settings.skipBack}`;
@@ -5399,10 +5439,11 @@ function settingsView() {
       <section class="advanced-card" aria-labelledby="advancedDiagnosticsHeading">
       <div class="advanced-card-head">
         <h3 id="advancedDiagnosticsHeading">Diagnostics</h3>
-        <span class="status-chip ${(lastResumeDiagnostic || lastStreamDiagnostic) ? 'is-on' : ''}">${(lastResumeDiagnostic || lastStreamDiagnostic) ? 'Recorded' : 'No data'}</span>
+        <span class="status-chip ${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length) ? 'is-on' : ''}">${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length) ? 'Recorded' : 'No data'}</span>
       </div>
       <p class="advanced-purpose">Last resume and media-session details for troubleshooting playback.</p>
-      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}<br>${esc(formatStreamDiagnostic(lastStreamDiagnostic))}</p>
+      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}<br>${esc(formatStreamDiagnostic(lastStreamDiagnostic))}<br>${esc(formatAudioSessionDiagnostic(audioSessionLog, 'audioSession' in navigator ? navigator.audioSession : null))}</p>
+      <p class="hint"><strong>Lock-screen and car controls:</strong> your iPhone may switch playback controls to another app after Podcaster has been paused for a while. Open Podcaster and tap Play to continue from your saved position.</p>
       </section>
     </details>
 
@@ -6086,6 +6127,7 @@ async function handleAction(action, el) {
       lastResumeDiagnostic = null;
       lastMediaSessionPlayAt = null;
       lastStreamDiagnostic = null;
+      audioSessionLog = [];
       if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
       audio.removeAttribute('src');
       if ('mediaSession' in navigator) {

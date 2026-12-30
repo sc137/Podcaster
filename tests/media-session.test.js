@@ -35,9 +35,9 @@ test('handlers include play/pause/stop/seek/track and play uses recovery', () =>
 test('session re-asserted on pause/background/foreground/pageshow', () => {
   assert.match(app, /addEventListener\('pause', \(\) => \{[\s\S]*?if \(!audio\.ended\) pausedAt = Date\.now\(\);[\s\S]*?saveCurrentProgress\(\); setMediaSession\(\);/);
   assert.match(app, /addEventListener\('play', \(\) => \{ pausedAt = null; setMediaSession\(\);/);
-  assert.match(app, /visibilitychange', \(\) => \{\n  if \(document\.hidden\) saveCurrentProgress\(\);[\s\S]*?setMediaSession\(\);\n\}\);/);
-  assert.match(app, /addEventListener\('pageshow', \(\) => setMediaSession\(\)\)/);
-  assert.match(app, /addEventListener\('pagehide', \(\) => \{ saveCurrentProgress\(\); setMediaSession\(\); \}\)/);
+  assert.match(app, /visibilitychange', \(\) => \{\n  recordAudioSessionTransition\('visibility-change'\);\n  if \(document\.hidden\) saveCurrentProgress\(\);[\s\S]*?setMediaSession\(\);\n\}\);/);
+  assert.match(app, /addEventListener\('pageshow', \(\) => \{ recordAudioSessionTransition\('pageshow'\); setMediaSession\(\); \}\)/);
+  assert.match(app, /addEventListener\('pagehide', \(\) => \{ recordAudioSessionTransition\('pagehide'\); saveCurrentProgress\(\); setMediaSession\(\); \}\)/);
 });
 
 test('loaded episode persisted and restored paused on launch, no autoplay', () => {

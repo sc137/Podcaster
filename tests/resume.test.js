@@ -1,17 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay } from '../util.js';
+import { resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, normalizeAudioSessionLog, formatAudioSessionDiagnostic, AUDIO_SESSION_LOG_MAX } from '../util.js';
 
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
-test('resume decision: long pause reloads, quick buffered pause is plain', () => {
-  assert.equal(resumeDecision({ pausedMs: 6000, readyState: 4, networkState: 1 }).strategy, 'reload');
-  assert.equal(resumeDecision({ pausedMs: 5001, readyState: 4, networkState: 1 }).strategy, 'reload');
+test('resume decision: healthy buffered source is plain however long the pause', () => {
+  // Astra 2026-12-29: no unconditional >5s reload when readyState>=3,
+  // network ok, no error. Stall watchdog reload fallback remains.
+  assert.equal(resumeDecision({ pausedMs: 6000, readyState: 4, networkState: 1 }).strategy, 'plain');
+  assert.equal(resumeDecision({ pausedMs: 3600000, readyState: 3, networkState: 2 }).strategy, 'plain');
   assert.equal(resumeDecision({ pausedMs: 2000, readyState: 4, networkState: 1 }).strategy, 'plain');
-  assert.equal(resumeDecision({ pausedMs: 5000, readyState: 4, networkState: 1 }).strategy, 'plain');
-  assert.match(resumeDecision({ pausedMs: 9000, readyState: 4, networkState: 1 }).reason, /paused 9s/);
+  assert.match(resumeDecision({ pausedMs: 9000, readyState: 4, networkState: 1 }).reason, /existing source is ready/);
+  // Ended with a healthy source stays plain (caller rewinds).
+  assert.equal(resumeDecision({ pausedMs: 9000, readyState: 4, networkState: 1, ended: true }).strategy, 'plain');
+});
+
+test('resume decision: error reloads even when buffered', () => {
+  assert.equal(resumeDecision({ pausedMs: 100, readyState: 4, networkState: 1, hasError: true }).strategy, 'reload');
+  assert.match(resumeDecision({ hasError: true, readyState: 4, networkState: 1 }).reason, /source error/);
 });
 
 test('resume decision: low readyState or no source reloads immediately', () => {
@@ -123,4 +131,26 @@ test('handlers registered before first play; artwork sizes include 512', () => {
   assert.match(app, /sizes: '512x512'/);
   assert.match(app, /sizes: '192x192'/);
   assert.match(app, /sizes: '96x96'/);
+});
+
+test('audio session: playback type, transition log capped, diagnostics shown', () => {
+  assert.match(app, /navigator\.audioSession\.type = 'playback'/);
+  assert.match(app, /configureAudioSession\(\);/);
+  for (const ev of ['audio-session-change', 'visibility-change', 'pageshow', 'pagehide', 'pause', 'playing']) {
+    assert.match(app, new RegExp(`recordAudioSessionTransition\\('${ev}'\\)`), ev);
+  }
+  assert.match(app, /LS\.set\('audioSessionLog', audioSessionLog\)/);
+  assert.match(app, /formatAudioSessionDiagnostic\(audioSessionLog/);
+  assert.match(app, /Lock-screen and car controls:/);
+  assert.match(app, /audioSessionLog = \[\];/); // erase-all clears
+  const many = Array.from({ length: 80 }, (_, i) => ({ event: `e${i}`, at: '2026-12-29T17:00:00Z', audioSessionState: 'inactive' }));
+  assert.equal(normalizeAudioSessionLog(many).length, AUDIO_SESSION_LOG_MAX);
+  assert.deepEqual(normalizeAudioSessionLog('nope'), []);
+  assert.match(formatAudioSessionDiagnostic([], null), /type unsupported, state unsupported/);
+  const line = formatAudioSessionDiagnostic(
+    [{ event: 'pause', at: '2026-12-29T17:00:00Z', audioSessionType: 'playback', audioSessionState: 'active' },
+     { event: 'audio-session-change', at: '2026-12-29T17:00:10Z', audioSessionType: 'playback', audioSessionState: 'inactive' }],
+    { type: 'playback', state: 'inactive' });
+  assert.match(line, /Audio session: type playback, state inactive/);
+  assert.match(line, /audio-session-change→inactive/);
 });

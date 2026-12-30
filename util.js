@@ -287,26 +287,57 @@ export function absoluteArtworkUrl(url, base) {
 }
 
 /**
- * Decide how a resume attempt should start. iOS drops the network
- * stream of a paused web-audio element within seconds; a plain
- * play() then pends or rejects, and by the time a slow stall-watch
- * fires, the reload+play happens outside the tap's user-gesture
- * window and iOS refuses it. So: paused more than 5s, not enough
- * data buffered (readyState < HAVE_FUTURE_DATA), or no source
- * loaded (networkState EMPTY/NO_SOURCE) -> reload the source first,
- * seek, then play. A quick pause with data buffered resumes plain.
+ * Decide how a resume attempt should start. Reload first when there
+ * is no usable source (networkState EMPTY/NO_SOURCE), the element
+ * has an error, or too little data is buffered (readyState <
+ * HAVE_FUTURE_DATA). A healthy buffered source resumes plain no
+ * matter how long the pause was: the old unconditional ">5s paused
+ * -> reload" rule (iOS drops paused streams) replaced a working
+ * source unnecessarily — Astra review 2026-12-29. The plain path's
+ * stall watchdog still falls back to reload if play() does not
+ * actually start, so a genuinely dead stream still recovers.
+ * Ended episodes keep plain handling (caller rewinds to 0 first),
+ * unless the source is gone/errored/low-buffer as above.
  */
-export function resumeDecision({ pausedMs = null, readyState = 0, networkState = 0, ended = false } = {}) {
+export function resumeDecision({ pausedMs = null, readyState = 0, networkState = 0, ended = false, hasError = false } = {}) {
+  if (hasError) {
+    return { strategy: 'reload', reason: 'source error' };
+  }
   if (networkState === 0 || networkState === 3) {
     return { strategy: 'reload', reason: `no source loaded (networkState ${networkState})` };
   }
   if (readyState < 3) {
     return { strategy: 'reload', reason: `not enough data buffered (readyState ${readyState})` };
   }
-  if (!ended && Number.isFinite(pausedMs) && pausedMs > 5000) {
-    return { strategy: 'reload', reason: `paused ${Math.round(pausedMs / 1000)}s` };
-  }
-  return { strategy: 'plain', reason: 'recent pause, data buffered' };
+  return { strategy: 'plain', reason: 'existing source is ready' };
+}
+
+export const AUDIO_SESSION_LOG_MAX = 50;
+
+/** Validate/cap a persisted audio-session transition log. */
+export function normalizeAudioSessionLog(value, max = AUDIO_SESSION_LOG_MAX) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((e) => e && typeof e === 'object' && typeof e.event === 'string')
+    .slice(-max);
+}
+
+/**
+ * One-line audio-session diagnostic for Advanced: current type/state
+ * plus the last few recorded transitions (event + state + time), so
+ * a screenshot shows whether iOS deactivated the session after the
+ * ~10s WebKit audible-activity grace period.
+ */
+export function formatAudioSessionDiagnostic(log, current = null) {
+  const entries = normalizeAudioSessionLog(log);
+  const type = current?.type || entries.at(-1)?.audioSessionType || 'unsupported';
+  const state = current?.state || entries.at(-1)?.audioSessionState || 'unsupported';
+  if (!entries.length) return `Audio session: type ${type}, state ${state}; no transitions recorded yet.`;
+  const last = entries.slice(-4).map((e) => {
+    const when = e.at ? new Date(e.at).toLocaleTimeString() : '?';
+    return `${e.event}→${e.audioSessionState || '?'} ${when}`;
+  }).join(', ');
+  return `Audio session: type ${type}, state ${state}; last transitions: ${last}.`;
 }
 
 /**

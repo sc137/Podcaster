@@ -134,10 +134,18 @@ everyone.
   Podcaster was force-quit, open Podcaster once before driving so it
   is the session that resumes. Nothing can stop another app from
   autoplaying when Bluetooth connects; that is iOS/car behavior.
-  Resuming after more than a few seconds paused reloads the stream
-  at your position automatically (iOS drops paused web-audio
-  streams); Settings → Advanced → Diagnostics shows the last resume
-  attempt's result for troubleshooting.
+  WebKit releases its audible-activity process assertion about
+  10 seconds after audio stops (`audibleActivityClearDelay` in
+  WebPageProxy), after which iOS may suspend the web app and hand
+  Now Playing to another app — measured here as lock-screen/car
+  controls switching away after a ~10s pause. No web API guarantees
+  paused Now Playing retention; Podcaster sets
+  `navigator.audioSession.type = 'playback'` where supported and
+  restores the last episode paused at your position on relaunch, so
+  reopening and tapping Play continues. A healthy buffered source
+  resumes in place; a dead one reloads at your position
+  automatically. Settings → Advanced → Diagnostics shows the last
+  resume attempt and audio-session transitions for troubleshooting.
 - **Episode pages** — show notes read directly from the show's RSS feed,
   with timestamps as tappable links that jump the player to that moment.
   Chapters, transcripts, soundbites, and people appear when the feed
