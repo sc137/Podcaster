@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.5';
+const APP_VERSION = '1.16.6';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -4229,7 +4229,7 @@ function episodeView() {
             data-play-audio="${esc(ep.audioUrl || '')}"
             data-play-label="${prog && !played.has(key) ? '▶ Resume' : '▶ Play'}"
             data-current-label="▶ Resume" data-pause-label="❚❚ Pause">${episodeIsPlaying(key, ep) ? '❚❚ Pause' : (prog && !played.has(key) ? '▶ Resume' : '▶ Play')}</button>
-          <button class="btn ${isQueued(ep) ? 'primary' : ''}" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}" aria-pressed="${isQueued(ep)}">${isQueued(ep) ? '✓ Queued' : '+ Queue'}</button>
+          <button class="btn ${isQueued(ep) ? 'queued' : ''}" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}" aria-pressed="${isQueued(ep)}">${isQueued(ep) ? '✓ Queued' : '+ Queue'}</button>
           <button class="btn" data-action="download-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}">
             ${downloadedKeys.has(key) ? `Downloaded (${formatBytes(downloadedKeys.get(key))})` : (downloading.has(key) ? 'Downloading…' : '↓ Download')}</button>
           <button class="btn" data-action="toggle-played" data-key="${esc(key)}">${played.has(key) ? 'Mark unplayed' : 'Mark played'}</button>

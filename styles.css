@@ -193,7 +193,9 @@ select { font: inherit; padding: 8px; min-height: 44px; border-radius: 10px; bor
 .ep-play:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .ep-icon { border: 0; background: transparent; font-size: 1.15rem; padding: 8px; min-width: 44px; min-height: 44px; cursor: pointer; color: var(--muted); border-radius: 8px; }
 .ep-icon.on { color: #fff; font-weight: 700; background: var(--ok); border-radius: 999px; }
-.ep-icon.on.queued { background: var(--accent); }
+.ep-icon.on.queued { background: #1d4ed8; }
+.ep-icon.on { transform: scale(0.78); }
+.btn.queued { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 .ep-icon.downloading { color: var(--accent); font-weight: 700; animation: ep-spin 1s linear infinite; }
 @keyframes ep-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ep-icon.downloading { animation: none; } }
