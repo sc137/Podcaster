@@ -1,7 +1,8 @@
 // Podcaster feed proxy — sample Cloudflare Worker.
 //
 // Purpose: let Podcaster (a browser PWA) read RSS feeds whose hosts
-// do not send CORS headers, especially private/member feeds. You run
+// do not send CORS headers, especially private/member feeds, and
+// download episode audio from CORS-blocked audio hosts. You run
 // this on your own Cloudflare account; Podcaster tries the feed
 // directly first and uses this proxy only when the direct fetch
 // fails, so private feed addresses transit your Worker only when
@@ -62,8 +63,8 @@
 const ALLOWED_HOSTS = [];
 
 const MAX_REDIRECTS = 3;
-const MAX_CONTENT_LENGTH = 20_000_000; // refuse absurdly large "feeds"
-const UPSTREAM_TIMEOUT_MS = 15_000;
+const MAX_CONTENT_LENGTH = 500_000_000; // feeds are small; episode audio downloads can be large
+const UPSTREAM_TIMEOUT_MS = 30_000;
 
 function corsHeaders(env, request) {
   const allowedOrigin = env.ALLOWED_ORIGIN || 'https://podcaster.scivx.net';
@@ -224,7 +225,7 @@ export default {
 
     const contentLength = Number(upstream.headers.get('Content-Length') || 0);
     if (contentLength > MAX_CONTENT_LENGTH) {
-      return jsonError(env, request, 502, 'Upstream response is too large for a feed.', `Content-Length ${contentLength} exceeds ${MAX_CONTENT_LENGTH}.`);
+      return jsonError(env, request, 502, 'Upstream response is too large.', `Content-Length ${contentLength} exceeds ${MAX_CONTENT_LENGTH}.`);
     }
 
     const headers = {

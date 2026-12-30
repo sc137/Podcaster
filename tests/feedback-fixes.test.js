@@ -38,3 +38,8 @@ test('queue and download icons show state', () => {
   assert.match(app, /downloadedKeys\.has\(key\) \? '✓'/);
   assert.match(app, /✓ Queued/);
 });
+
+test('CORS-blocked downloads retry through own proxy', () => {
+  assert.match(app, /buildProxyUrl\(settings\.feedProxyUrl, ep\.audioUrl\)/);
+  assert.match(worker, /MAX_CONTENT_LENGTH = 500_000_000/);
+});

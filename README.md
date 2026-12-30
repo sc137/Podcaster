@@ -408,6 +408,12 @@ How it behaves, and the security notes that matter:
   never logs the target URL.
 - Background new-episode checks (Chromium) use the same
   direct-then-proxy rule.
+- **Episode downloads too.** If an audio host blocks browser
+  downloads (CORS), Podcaster retries the download through your
+  proxy. Workers deployed from an older sample capped responses at
+  20 MB — too small for most episodes — so re-paste the current
+  sample and redeploy if proxied downloads fail (secret and
+  template stay the same).
 
 Troubleshooting proxy errors:
 
@@ -450,7 +456,8 @@ Troubleshooting proxy errors:
   host blocks browser access (CORS) when no proxy is configured.
   Those public shows can still list and stream episodes via Apple
   when the show is in Apple's directory under the same feed URL.
-- **Downloads** of CORS-blocked audio remain unavailable; streaming
+- **Downloads** of CORS-blocked audio need your own feed proxy
+  (above); without one they remain unavailable and streaming
   usually still works.
 
 ## Privacy

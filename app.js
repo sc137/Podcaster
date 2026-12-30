@@ -37,13 +37,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS, parseCategoryHash, categoryHash, CATEGORY_PAGE_SIZE, topicSearchQuery } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, buildProxyUrl, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS, parseCategoryHash, categoryHash, CATEGORY_PAGE_SIZE, topicSearchQuery } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.4';
+const APP_VERSION = '1.16.5';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1168,7 +1168,23 @@ async function downloadEpisode(ep, show) {
     try {
       res = await fetch(ep.audioUrl);
     } catch (e) {
-      throw new Error('Download blocked: the audio host does not allow browsers to download this file. Streaming still works.', { cause: e });
+      // CORS-blocked audio host: retry through the user's own feed
+      // proxy when configured (direct first, same rule as feeds).
+      // Only the audio URL transits their Worker, never a third party.
+      if (!proxyConfigured()) {
+        throw new Error('Download blocked: the audio host does not allow browsers to download this file. Streaming still works. (A feed proxy in Settings → Advanced can fetch it for you.)', { cause: e });
+      }
+      toast('Direct download blocked — retrying through your feed proxy…');
+      try {
+        res = await fetch(buildProxyUrl(settings.feedProxyUrl, ep.audioUrl), {
+          credentials: 'omit', referrerPolicy: 'no-referrer',
+        });
+      } catch (proxyErr) {
+        throw new Error('Download blocked directly and through your feed proxy. Streaming still works. If your Worker predates audio downloads, re-paste the current sample Worker and redeploy.', { cause: proxyErr });
+      }
+      if (!res.ok) {
+        throw new Error(`Download through your feed proxy failed: HTTP ${res.status}. If your Worker predates audio downloads (20 MB cap), re-paste the current sample Worker and redeploy. Streaming still works.`);
+      }
     }
     if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}.`);
     const blob = await res.blob();
