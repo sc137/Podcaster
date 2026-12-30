@@ -506,6 +506,80 @@ export (subscriptions) or JSON backup (subscriptions, progress,
 settings, queue, dismissals; downloaded audio is not included) are
 the simple safeguards.
 
+## Lock-screen controls, the iOS 10-second limit, and resuming
+
+Podcaster keeps its lock-screen / car media session while paused and
+restores the last episode or stream (paused, at your position) on
+relaunch. Honest platform limit, measured on iPhone and traced to
+WebKit source: WebKit releases its audible-activity process
+assertion about 10 seconds after audio stops
+(`audibleActivityClearDelay = 10_s` in `WebPageProxy`), after which
+iOS may suspend the web app and hand Now Playing to another app —
+lock-screen/car controls switch away after a ~10s pause, and remote
+Play commands stop reaching Podcaster. No web API guarantees paused
+Now Playing retention: the Media Session spec says `playbackState`
+must not affect session routing, and setting
+`navigator.audioSession.type = 'playback'` (which Podcaster does)
+did not change the 10-second handoff in testing. Podcaster does not
+use silent-audio keep-alives. Settings → Advanced → Diagnostics
+shows the last resume attempt, audio-session transitions, and
+execution timer gaps with a per-document instance id (supporting
+evidence of suspension; background timer throttling can also cause
+gaps).
+
+Workarounds that do help:
+
+- **Resume deep link:** open the app with `#resume` at the end of
+  its address (e.g. `https://sc137.github.io/Podcaster-by-Muse/#resume`)
+  to restore the last episode/stream with the player open and Play
+  focused — one tap resumes. `#resume-play` also attempts playback
+  immediately; iOS may refuse without a tap, leaving the player
+  paused with Play ready. Note: opening the URL from outside the
+  installed app may launch Safari instead, and Safari and a Home
+  Screen installation can have separate local storage.
+- **Launch preference:** Settings → Playback → "When reopening
+  Podcaster" — return to the previous screen (default), show the
+  current episode, or show it and attempt to resume playback
+  (explicit opt-in; same autoplay caveat).
+- **iOS Shortcut ("Open Podcaster"):** in the Shortcuts app, create
+  a shortcut named **Open Podcaster** that opens the installed
+  Podcaster app if it appears as a selectable app on your iPhone,
+  otherwise opens the `#resume` URL above. Then add it where it is
+  reachable without unlocking into the app list: Control Center
+  (Settings → Control Center → add the shortcut), the Action
+  Button (Settings → Action Button → Shortcut), or a Lock Screen
+  control where available; Siri can also run it by name. A shortcut
+  that sends a system Play command is not a substitute — it targets
+  whichever app iOS currently considers Now Playing.
+
+### WebKit bug draft (summary)
+
+Worth filing at bugs.webkit.org (Media component) and via Apple
+Feedback Assistant, since final routing may live in iOS media
+services:
+
+> **[iOS] Paused HTMLAudioElement loses Now Playing and remote
+> playback controls approximately 10 seconds after pausing in
+> Safari and standalone web apps.** A web podcast player with a
+> persistent `HTMLAudioElement` and the Media Session API loses
+> remote Play about 10 seconds after pausing; Now Playing switches
+> to Apple Music even though the episode stays loaded and resumes
+> instantly in-app. Steps: play an episode, confirm Control Center
+> shows it, pause, confirm remote Play works within a few seconds,
+> pause again, wait 15+ seconds, observe Control Center and try
+> lock-screen/Bluetooth/car Play; repeat with and without opening
+> another media app. Expected: a paused session stays available
+> for remote resume until the user plays something else, stops it,
+> or the system must reclaim resources. Actual: Now Playing
+> switches to Music after ~10s and remote Play never reaches the
+> handler. The app preserves source/metadata on pause, sets
+> `playbackState = 'paused'`, registers handlers, persists
+> position, and sets `navigator.audioSession.type = 'playback'`
+> with no improvement. WebKit's `audibleActivityClearDelay` (10s)
+> correlates with the timing. A supported way to retain a
+> resumable paused session would avoid continuous background-audio
+> workarounds. Related: WebKit 243256, 323022, 202537.
+
 ## Good to know
 
 - Some feed hosts don't allow browsers to read their RSS directly. When

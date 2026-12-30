@@ -312,6 +312,54 @@ export function resumeDecision({ pausedMs = null, readyState = 0, networkState =
   return { strategy: 'plain', reason: 'existing source is ready' };
 }
 
+export const LAUNCH_PREFERENCE_VALUES = ['previous', 'show-current', 'show-and-resume'];
+
+/** Validate the launch preference; unknown values mean previous screen. */
+export function normalizeLaunchPreference(value) {
+  return LAUNCH_PREFERENCE_VALUES.includes(value) ? value : 'previous';
+}
+
+/**
+ * Parse a resume deep-link hash. '#resume' opens the player paused
+ * with Resume focused (no autoplay attempt — iOS may refuse it and
+ * the tap is the point); '#resume-play' additionally attempts
+ * playback. Anything else is not a resume link.
+ */
+export function parseResumeHash(hash) {
+  const value = String(hash || '').replace(/^#/, '').toLowerCase();
+  if (value === 'resume') return { resume: true, attemptPlay: false };
+  if (value === 'resume-play') return { resume: true, attemptPlay: true };
+  return { resume: false, attemptPlay: false };
+}
+
+export const EXECUTION_GAP_LOG_MAX = 20;
+export const EXECUTION_GAP_THRESHOLD_MS = 3000;
+
+/** Validate/cap a persisted execution-gap log. */
+export function normalizeExecutionGapLog(value, max = EXECUTION_GAP_LOG_MAX) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((e) => e && typeof e === 'object' && Number.isFinite(e.elapsedMs))
+    .slice(-max);
+}
+
+/**
+ * One-line execution diagnostic for Advanced: short document-instance
+ * id (changes if iOS evicted/reloaded the document) plus recent
+ * >3s timer gaps. Background timer throttling can also cause gaps,
+ * so this is supporting evidence of suspension, not proof.
+ */
+export function formatExecutionDiagnostic(log, documentInstance = '') {
+  const entries = normalizeExecutionGapLog(log);
+  const instance = documentInstance ? `document ${documentInstance}; ` : '';
+  if (!entries.length) return `Execution: ${instance}no timer gaps over 3s recorded.`;
+  const last = entries.slice(-4).map((e) => {
+    const when = e.at ? new Date(e.at).toLocaleTimeString() : '?';
+    return `${(e.elapsedMs / 1000).toFixed(1)}s gap ${when}${e.visibility ? ` (${e.visibility})` : ''}`;
+  }).join(', ');
+  return `Execution: ${instance}last timer gaps: ${last}.`;
+}
+
 export const AUDIO_SESSION_LOG_MAX = 50;
 
 /** Validate/cap a persisted audio-session transition log. */

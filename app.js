@@ -36,13 +36,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.15.2';
+const APP_VERSION = '1.15.3';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -109,6 +109,9 @@ let settings = Object.assign({
   // Download retention: 'off' | 'after-finishing' | 'keep-latest'.
   // Per-show overrides live in showDownloadRetention (Show Settings).
   downloadRetention: 'off',
+  // On launch: 'previous' | 'show-current' | 'show-and-resume'
+  // (attempt playback; explicit opt-in, iOS may refuse autoplay).
+  launchPreference: 'previous',
   piApiKey: '',
   piApiSecret: '',
   // Optional bring-your-own CORS proxy URL template ({url} placeholder).
@@ -127,6 +130,7 @@ let lastCheckAt = LS.get('lastCheckAt', null);
 let feedCheckAt = LS.get('feedCheckAt', {}); // normalized feedUrl -> epoch ms of last latest check
 let volumeTrims = LS.get('volumeTrims', {}); // normalized feedUrl -> trim dB (-6..+6)
 settings.downloadRetention = normalizeDownloadRetention(settings.downloadRetention);
+settings.launchPreference = normalizeLaunchPreference(settings.launchPreference);
 // normalized feedUrl -> 'keep-all' | 'after-finishing' | 'keep-latest'
 // (absence = use the global setting)
 let showDownloadRetention = normalizeShowDownloadRetentionMap(
@@ -1382,6 +1386,35 @@ let lastResumeDiagnostic = LS.get('lastResumeDiagnostic', null);
 let lastMediaSessionPlayAt = LS.get('lastMediaSessionPlayAt', null);
 let lastStreamDiagnostic = LS.get('lastStreamDiagnostic', null);
 let audioSessionLog = normalizeAudioSessionLog(LS.get('audioSessionLog', []));
+// Execution-gap monitor (Astra round 2): a 1s timer that records
+// gaps >3s, with a short per-document instance id. If iOS suspends
+// or evicts the web app after the ~10s audible-activity grace, gaps
+// (and a changed instance id on return) are supporting evidence —
+// background timer throttling can also cause gaps, so not proof.
+const documentInstance = (() => {
+  try { return crypto.randomUUID().slice(0, 8); } catch { return Math.random().toString(36).slice(2, 10); }
+})();
+let executionGapLog = normalizeExecutionGapLog(LS.get('executionGapLog', []));
+let lastExecutionTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  const elapsedMs = now - lastExecutionTick;
+  lastExecutionTick = now;
+  if (elapsedMs <= EXECUTION_GAP_THRESHOLD_MS) return;
+  executionGapLog = normalizeExecutionGapLog([...executionGapLog, {
+    at: new Date(now).toISOString(),
+    event: 'execution-gap',
+    elapsedMs,
+    documentInstance,
+    visibility: document.visibilityState,
+    audioSessionState: 'audioSession' in navigator ? navigator.audioSession.state : 'unsupported',
+    mediaSessionState: 'mediaSession' in navigator ? navigator.mediaSession.playbackState : 'unsupported',
+    paused: audio.paused,
+    readyState: audio.readyState,
+    networkState: audio.networkState,
+  }]);
+  LS.set('executionGapLog', executionGapLog);
+}, 1000);
 
 // Audio Session API (Safari 17+): classify as 'playback' — this is a
 // dedicated podcast/radio player. Experiment per Astra review
@@ -5068,6 +5101,7 @@ async function importBackupText(text) {
     const { piApiKey, piApiSecret, feedProxyUrl, ...restoredSettings } = backup.settings;
     settings = { ...settings, ...restoredSettings };
     settings.downloadRetention = normalizeDownloadRetention(settings.downloadRetention);
+    settings.launchPreference = normalizeLaunchPreference(settings.launchPreference);
   }
   if (backup.progress) progress = { ...backup.progress, ...progress };
   if (Array.isArray(backup.played)) played = new Set([...played, ...backup.played]);
@@ -5319,6 +5353,19 @@ function settingsView() {
       <div class="actions"><button class="btn" data-action="save-skips">Save skip amounts</button></div>
     </div>
     <div class="field">
+      <label for="launchPreferenceInput">When reopening Podcaster</label>
+      <select id="launchPreferenceInput">
+        <option value="previous" ${settings.launchPreference === 'previous' ? 'selected' : ''}>Return to the previous screen</option>
+        <option value="show-current" ${settings.launchPreference === 'show-current' ? 'selected' : ''}>Show the current episode</option>
+        <option value="show-and-resume" ${settings.launchPreference === 'show-and-resume' ? 'selected' : ''}>Show the current episode and attempt to resume playback</option>
+      </select>
+      <p class="hint">Attempting to resume is opt-in: iOS may refuse playback
+        without a tap, in which case the player opens paused with Play ready.
+        You can also open the app with <code>#resume</code> at the end of its
+        address to jump straight to the player (see the README for an
+        iOS Shortcut).</p>
+    </div>
+    <div class="field">
       <label><input type="checkbox" id="carSkipInput" ${settings.carSkip ? 'checked' : ''}>
         Car / headset buttons skip</label>
       <p class="hint">Next/previous buttons on a car or headset skip forward/back
@@ -5439,10 +5486,10 @@ function settingsView() {
       <section class="advanced-card" aria-labelledby="advancedDiagnosticsHeading">
       <div class="advanced-card-head">
         <h3 id="advancedDiagnosticsHeading">Diagnostics</h3>
-        <span class="status-chip ${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length) ? 'is-on' : ''}">${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length) ? 'Recorded' : 'No data'}</span>
+        <span class="status-chip ${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length || executionGapLog.length) ? 'is-on' : ''}">${(lastResumeDiagnostic || lastStreamDiagnostic || audioSessionLog.length || executionGapLog.length) ? 'Recorded' : 'No data'}</span>
       </div>
       <p class="advanced-purpose">Last resume and media-session details for troubleshooting playback.</p>
-      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}<br>${esc(formatStreamDiagnostic(lastStreamDiagnostic))}<br>${esc(formatAudioSessionDiagnostic(audioSessionLog, 'audioSession' in navigator ? navigator.audioSession : null))}</p>
+      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}<br>${esc(formatStreamDiagnostic(lastStreamDiagnostic))}<br>${esc(formatAudioSessionDiagnostic(audioSessionLog, 'audioSession' in navigator ? navigator.audioSession : null))}<br>${esc(formatExecutionDiagnostic(executionGapLog, documentInstance))}</p>
       <p class="hint"><strong>Lock-screen and car controls:</strong> your iPhone may switch playback controls to another app after Podcaster has been paused for a while. Open Podcaster and tap Play to continue from your saved position.</p>
       </section>
     </details>
@@ -6128,6 +6175,7 @@ async function handleAction(action, el) {
       lastMediaSessionPlayAt = null;
       lastStreamDiagnostic = null;
       audioSessionLog = [];
+      executionGapLog = [];
       if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
       audio.removeAttribute('src');
       if ('mediaSession' in navigator) {
@@ -6158,7 +6206,7 @@ async function handleAction(action, el) {
       settings = {
         topics: [...DEFAULT_TOPICS], skipBack: 15, skipForward: 30, speed: 1,
         autoCheck: true, backgroundCheck: true, carSkip: true,
-        downloadRetention: 'off',
+        downloadRetention: 'off', launchPreference: 'previous',
         piApiKey: '', piApiSecret: '', feedProxyUrl: '', onboarded: false,
       };
       applyVolume();
@@ -6348,6 +6396,10 @@ document.addEventListener('change', (e) => {
     saveSettings();
     setupPeriodicSync();
   }
+  if (e.target.id === 'launchPreferenceInput') {
+    settings.launchPreference = normalizeLaunchPreference(e.target.value);
+    saveSettings();
+  }
   if (e.target.id === 'downloadRetentionInput') {
     setGlobalDownloadRetention(e.target.value).catch(() => {});
   }
@@ -6432,6 +6484,32 @@ function setSheetOpen(open) {
     sheetReturnFocus = null;
   }
 }
+// Resume-first entry (#resume deep link / launch preference): open
+// the expanded player on the restored episode or stream with Play
+// focused. No autoplay attempt unless explicitly requested
+// (#resume-play or the show-and-resume launch preference) — iOS may
+// refuse it, and the prominent Play button is the fallback.
+function openResumePlayer({ attemptPlay = false } = {}) {
+  if (!current) {
+    toast('Nothing to resume yet — play an episode or stream first.');
+    return false;
+  }
+  setSheetOpen(true);
+  renderQueue();
+  updatePlayerUi();
+  $('#playBtn').focus();
+  if (attemptPlay && audio.paused) resumePlayback('app');
+  return true;
+}
+function handleResumeHash() {
+  const { resume, attemptPlay } = parseResumeHash(location.hash);
+  if (!resume) return false;
+  // Consume the hash so an update reload does not re-trigger it.
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* file:// */ }
+  return openResumePlayer({ attemptPlay });
+}
+window.addEventListener('hashchange', handleResumeHash);
+
 // Esc closes the player sheet; Tab stays inside it while open.
 document.addEventListener('keydown', (e) => {
   const sheet = $('#playerSheet');
@@ -6571,6 +6649,12 @@ async function init() {
   await refreshDownloadIndex();
   await restoreNowPlaying();
   render();
+  // #resume deep link wins over the launch preference; neither
+  // fires on ordinary visibility returns, only on launch.
+  if (!handleResumeHash() && current && route.name !== 'onboarding') {
+    if (settings.launchPreference === 'show-current') openResumePlayer();
+    else if (settings.launchPreference === 'show-and-resume') openResumePlayer({ attemptPlay: true });
+  }
   // Pre-resolve subscribed stream playlists so Library play taps
   // are synchronous (v1.14.0 records carry no direct URLs yet).
   prefetchStreamUrls(streams);
