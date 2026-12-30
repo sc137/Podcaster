@@ -223,7 +223,36 @@ export function episodeKey(ep) {
 /** A play/pause indicator shows "playing" only for the loaded
  * episode while audio is actually running (not paused, not ended). */
 export function isPlayingEpisode(currentKey, key, { paused = true, ended = false } = {}) {
-  return Boolean(key) && currentKey === key && !paused && !ended;
+  const currents = Array.isArray(currentKey) ? currentKey : [currentKey];
+  const keys = Array.isArray(key) ? key : [key];
+  return keys.some((k) => k && currents.includes(k)) && !paused && !ended;
+}
+
+/** All identity strings for an episode. The same episode arrives with
+ * different guids depending on source (RSS guid vs Podcast Index id),
+ * so indicators/progress must match on any shared identity: guid,
+ * episode id, or audio URL normalized (https, no query/fragment —
+ * dynamic-ad hosts vary the query per fetch). */
+export function episodeIdentityKeys(ep) {
+  if (!ep) return [];
+  const keys = [];
+  for (const v of [ep.guid, ep.episodeId]) if (v) keys.push(String(v));
+  if (ep.audioUrl) {
+    keys.push(String(ep.audioUrl));
+    try {
+      const url = new URL(ep.audioUrl);
+      url.protocol = 'https:';
+      url.search = '';
+      url.hash = '';
+      keys.push(url.toString());
+    } catch { /* keep raw only */ }
+  }
+  return [...new Set(keys)];
+}
+
+export function episodesMatch(a, b) {
+  const bKeys = new Set(episodeIdentityKeys(b));
+  return episodeIdentityKeys(a).some((k) => bKeys.has(k));
 }
 
 /**

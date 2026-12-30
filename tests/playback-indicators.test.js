@@ -30,7 +30,7 @@ test('every indicator surface derives from episodeIsPlaying', () => {
   // downloads, queue, play-latest, episode page primary.
   const uses = app.match(/episodeIsPlaying\(/g) || [];
   assert.ok(uses.length >= 7, `expected >=7 episodeIsPlaying uses, got ${uses.length}`);
-  assert.match(app, /data-play-state-key="\$\{esc\(key\)\}"\s+data-play-label="\$\{prog/);
+  assert.match(app, /data-play-state-key=.*data-play-label=.\$\{prog/s);
   assert.match(app, /data-pause-label="❚❚ Pause live"/);
   assert.match(app, /data-pause-label="❚❚ Pause latest episode"/);
   // No stale derivation left: current-match && !audio.paused inline.
@@ -40,4 +40,23 @@ test('every indicator surface derives from episodeIsPlaying', () => {
 test('queue-play and play-latest toggle the loaded episode', () => {
   assert.match(app, /case 'queue-play': \{\s+const item = queue\[Number\(el\.dataset\.index\)\];\s+if \(item && current && episodeKey\(current\.ep\) === episodeKey\(item\.ep\)\) \{\s+togglePlay\(\);/);
   assert.match(app, /case 'play-latest': \{[\s\S]*?episodeKey\(current\.ep\) === episodeKey\(eps\[0\]\)\) togglePlay\(\);/);
+});
+
+import { episodeIdentityKeys, episodesMatch } from '../util.js';
+
+test('same episode from different sources matches by audio identity', () => {
+  // RSS guid vs Podcast Index id, dynamic-ad query differs.
+  const rss = { guid: 'art19-ep-123', audioUrl: 'https://dts.podtrac.com/redirect.mp3/art19/ep.mp3?x=1' };
+  const robot = { guid: '999888', audioUrl: 'http://dts.podtrac.com/redirect.mp3/art19/ep.mp3?x=2' };
+  assert.equal(episodesMatch(rss, robot), true);
+  assert.equal(isPlayingEpisode(episodeIdentityKeys(robot),
+    ['art19-ep-123', ...episodeIdentityKeys(rss)], { paused: false }), true);
+  assert.equal(episodesMatch(rss, { guid: 'other', audioUrl: 'https://x/other.mp3' }), false);
+});
+
+test('sync uses alternate audio identity and progress matches by identity', () => {
+  assert.match(app, /btn\.dataset\.playAudio/);
+  assert.match(app, /function progressFor\(ep\)/);
+  const audioAttrs = app.match(/data-play-audio=/g) || [];
+  assert.ok(audioAttrs.length >= 6, `expected >=6 data-play-audio, got ${audioAttrs.length}`);
 });

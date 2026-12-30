@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.5';
+const APP_VERSION = '1.13.6';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -2309,13 +2309,30 @@ function addToQueue(ep, show) {
 // AND live audio state. Play/pause/ended events sync them in place
 // — no full render, so scroll position, notes position, focus, and
 // swipe rows are untouched.
-function episodeIsPlaying(key) {
-  return isPlayingEpisode(current ? episodeKey(current.ep) : '', key,
+function episodeIsPlaying(key, ep = null) {
+  const keys = ep ? [key, ...episodeIdentityKeys(ep)] : key;
+  return isPlayingEpisode(current ? episodeIdentityKeys(current.ep) : [], keys,
     { paused: audio.paused, ended: audio.ended });
+}
+function isCurrentEpisode(key, ep = null) {
+  if (!current) return false;
+  if (ep) return episodesMatch(current.ep, ep);
+  return episodeIdentityKeys(current.ep).includes(key);
+}
+// Progress may be keyed under a different source's guid for the same
+// episode; entries carry an episode snapshot, so match by identity.
+function progressFor(ep) {
+  const direct = progress[episodeKey(ep)];
+  if (direct) return direct;
+  for (const entry of Object.values(progress)) {
+    if (entry?.ep && episodesMatch(entry.ep, ep)) return entry;
+  }
+  return null;
 }
 function syncPlaybackIndicators() {
   document.querySelectorAll('.ep-play[data-key]').forEach((btn) => {
-    const playing = episodeIsPlaying(btn.dataset.key);
+    const playing = episodeIsPlaying(btn.dataset.key,
+      btn.dataset.playAudio ? { audioUrl: btn.dataset.playAudio } : null);
     btn.classList.toggle('playing', playing);
     const badge = btn.querySelector('.ep-art-badge');
     const icon = playing ? PAUSE_ICON : PLAY_ICON;
@@ -2325,9 +2342,9 @@ function syncPlaybackIndicators() {
     if (next !== label) btn.setAttribute('aria-label', next);
   });
   document.querySelectorAll('[data-play-state-key]').forEach((btn) => {
-    const playing = episodeIsPlaying(btn.dataset.playStateKey);
-    const isCurrent = Boolean(current)
-      && episodeKey(current.ep) === btn.dataset.playStateKey;
+    const altEp = btn.dataset.playAudio ? { audioUrl: btn.dataset.playAudio } : null;
+    const playing = episodeIsPlaying(btn.dataset.playStateKey, altEp);
+    const isCurrent = isCurrentEpisode(btn.dataset.playStateKey, altEp);
     const busy = resumeBusy && isCurrent && !playing;
     btn.classList.toggle('is-busy', busy);
     btn.setAttribute('aria-busy', String(busy));
@@ -2549,7 +2566,7 @@ function renderQueue() {
   }
   list.innerHTML = queue.map((item, i) => {
     const key = episodeKey(item.ep);
-    const playing = episodeIsPlaying(key);
+    const playing = episodeIsPlaying(key, item.ep);
     return `
     <div class="row" style="cursor:default">
       <img src="${esc(episodeArtwork(item.ep, item.show))}" alt="" loading="lazy" decoding="async">
@@ -2559,6 +2576,7 @@ function renderQueue() {
       </span>
       <button class="ep-icon" data-action="queue-play" data-index="${i}"
         data-play-state-key="${esc(key)}" data-play-label="▶" data-pause-label="❚❚"
+        data-play-audio="${esc(item.ep.audioUrl || '')}"
         data-current-label="▶" data-play-aria="Play now"
         data-current-aria="Resume ${esc(item.ep.title)}"
         data-pause-aria="Pause ${esc(item.ep.title)}"
@@ -2616,6 +2634,7 @@ function episodeArtButton(ep, show, key, isPlaying) {
   return `
     <button class="ep-play ${isPlaying ? 'playing' : ''}" data-action="play-episode"
       data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}"
+      data-play-audio="${esc(ep.audioUrl || '')}"
       aria-label="${isPlaying ? 'Pause' : 'Play'} ${esc(ep.title)}">
       <img class="ep-art" src="${esc(art)}" alt="" loading="lazy" decoding="async">
       <span class="ep-art-badge" aria-hidden="true">${isPlaying ? PAUSE_ICON : PLAY_ICON}</span>
@@ -2627,9 +2646,9 @@ function episodeRow(ep, show, { showName = false, dismissible = false } = {}) {
   // ('Continue listening') for the ✕ aria-label and announcement.
   const dismissContext = dismissible === true ? 'Latest episodes' : dismissible;
   const key = episodeKey(ep);
-  const prog = progress[key];
+  const prog = progressFor(ep);
   const pct = prog?.dur ? Math.min(100, (prog.pos / prog.dur) * 100) : 0;
-  const isPlaying = episodeIsPlaying(key);
+  const isPlaying = episodeIsPlaying(key, ep);
   const meta = [
     showName ? show?.title : '',
     formatDate(ep.published),
@@ -2824,7 +2843,7 @@ async function openLiveShow(key) {
 }
 function liveCard(ep) {
   const key = episodeKey(ep);
-  const isPlaying = episodeIsPlaying(key);
+  const isPlaying = episodeIsPlaying(key, ep);
   const started = ep.start || ep.published;
   const startedText = started
     ? `started ${new Date(started).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
@@ -2844,6 +2863,7 @@ function liveCard(ep) {
     </button>
     <button class="liveplay" data-action="play-live" data-key="${esc(key)}"
       data-play-state-key="${esc(key)}" data-play-label="▶" data-pause-label="❚❚"
+      data-play-audio="${esc(ep.audioUrl || '')}"
       data-play-aria="Play live ${esc(ep.title)}" data-pause-aria="Pause live ${esc(ep.title)}"
       aria-label="${isPlaying ? 'Pause' : 'Play'} live ${esc(ep.title)}">${isPlaying ? '❚❚' : '▶'}</button>
   </div>`;
@@ -3012,6 +3032,7 @@ function liveBannerHtml(show) {
     <div class="actions">
       <button class="btn primary" data-action="play-live" data-key="${esc(key)}"
         data-play-state-key="${esc(key)}" data-play-label="▶ Listen live" data-pause-label="❚❚ Pause live">${isPlaying ? '❚❚ Pause live' : '▶ Listen live'}</button>
+        data-play-audio="${esc(ep.audioUrl || '')}"
     </div>
   </div>`;
 }
@@ -3039,8 +3060,8 @@ function showView() {
     showEpisodePage.feedUrl === show.feedUrl ? showEpisodePage.visibleCount : EPISODE_PAGE_SIZE);
   const visibleEpisodes = episodes.slice(0, page.visible);
   const latestKey = episodes.length ? episodeKey(episodes[0]) : '';
-  const latestPlaying = episodeIsPlaying(latestKey);
-  const latestCurrent = Boolean(current) && episodeKey(current.ep) === latestKey;
+  const latestPlaying = episodeIsPlaying(latestKey, episodes[0]);
+  const latestCurrent = episodes.length ? isCurrentEpisode(latestKey, episodes[0]) : false;
   if (visibleEpisodes.length) registerEpisodes(visibleEpisodes, data.show);
   return `
     <div class="showhead">
@@ -3057,6 +3078,7 @@ function showView() {
             ${subscribed ? 'Unsubscribe' : 'Subscribe'}</button>
           ${episodes.length ? `<button class="btn" data-action="play-latest" data-feed="${esc(show.feedUrl)}"
             data-play-state-key="${esc(latestKey)}" data-play-label="▶ Latest episode"
+            data-play-audio="${esc(episodes[0]?.audioUrl || '')}"
             data-current-label="▶ Resume latest episode" data-pause-label="❚❚ Pause latest episode">${latestPlaying ? '❚❚ Pause latest episode' : (latestCurrent ? '▶ Resume latest episode' : '▶ Latest episode')}</button>` : ''}
           ${safeHttpUrl(show.link) ? `<a class="btn" style="text-decoration:none" href="${esc(safeHttpUrl(show.link))}" target="_blank" rel="noopener noreferrer">Website</a>` : ''}
         </div>
@@ -3328,7 +3350,7 @@ function episodeView() {
   const { ep, show, notes, notesError, chapters, transcript, loadingNotes } = episodeState;
   if (!ep) return '<p class="spinner">Loading episode…</p>';
   const key = episodeKey(ep);
-  const prog = progress[key];
+  const prog = progressFor(ep);
   const persons = ep.persons || [];
   return `
     <div class="showhead">
@@ -3347,8 +3369,9 @@ function episodeView() {
         <div class="actions">
           <button class="btn primary" data-action="play-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}"
             data-play-state-key="${esc(key)}"
+            data-play-audio="${esc(ep.audioUrl || '')}"
             data-play-label="${prog && !played.has(key) ? '▶ Resume' : '▶ Play'}"
-            data-current-label="▶ Resume" data-pause-label="❚❚ Pause">${episodeIsPlaying(key) ? '❚❚ Pause' : (prog && !played.has(key) ? '▶ Resume' : '▶ Play')}</button>
+            data-current-label="▶ Resume" data-pause-label="❚❚ Pause">${episodeIsPlaying(key, ep) ? '❚❚ Pause' : (prog && !played.has(key) ? '▶ Resume' : '▶ Play')}</button>
           <button class="btn" data-action="queue-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}">+ Queue</button>
           <button class="btn" data-action="download-episode" data-feed="${esc(show?.feedUrl || ep.feedUrl)}" data-key="${esc(key)}">
             ${downloadedKeys.has(key) ? `Downloaded (${formatBytes(downloadedKeys.get(key))})` : (downloading.has(key) ? 'Downloading…' : '↓ Download')}</button>
@@ -3386,7 +3409,7 @@ function downloadsView() {
     <p class="muted">${downloadsList.length} episode${downloadsList.length === 1 ? '' : 's'} · ${formatBytes(total)} stored on this device.</p>
     ${downloadsList.map((d) => `
       <div class="row" style="cursor:default">
-        ${episodeArtButton(d.ep, d.show, d.key, episodeIsPlaying(d.key))}
+        ${episodeArtButton(d.ep, d.show, d.key, episodeIsPlaying(d.key, d.ep))}
         <span class="grow">
           <span class="title">${esc(d.ep.title)}</span>
           <span class="sub">${esc(d.show?.title || '')} · ${formatBytes(d.size)} · ${formatDate(d.downloadedAt)}</span>

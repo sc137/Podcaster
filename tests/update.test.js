@@ -8,7 +8,7 @@ test('shell code fetches bypass HTTP cache', () => {
   const sw = read('sw.js');
   assert.match(sw, /cache: 'no-store'/);
   assert.match(sw, /cache: 'reload'/); // precache
-  assert.match(sw, /podcast-player-shell-v51/);
+  assert.match(sw, /podcast-player-shell-v52/);
 });
 
 test('registration keeps sw.js out of HTTP cache and polls for updates', () => {
