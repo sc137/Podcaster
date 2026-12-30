@@ -105,7 +105,7 @@ test('Advanced subsections are outlined cards with heading, purpose, status chip
   assert.match(app, /piConfigured\(\) \? 'Set' : 'Not set'/);
   assert.match(app, /proxyConfigured\(\) \? 'Set' : 'Not set'/);
   assert.match(app, /autoSaveOn \? 'On' : 'Off'/);
-  assert.match(app, /lastResumeDiagnostic \? 'Recorded' : 'No data'/);
+  assert.match(app, /\(lastResumeDiagnostic \|\| lastStreamDiagnostic\) \? 'Recorded' : 'No data'/);
   assert.equal(app.match(/class="status-chip/g).length, 4);
   // Card styling: consistent outline, radius, padding; chip + head.
   assert.match(css, /\.advanced-card \{[^}]*border: 1\.5px solid/);

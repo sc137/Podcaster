@@ -130,3 +130,58 @@ test('app wiring: streams stored, backed up, erased, OPML-excluded', () => {
   assert.match(readme, /Streams \(SomaFM and manual\)/);
   assert.match(readme, /not included in OPML/);
 });
+
+test('playlistStreamUrls keeps every https host as fallback, in order', async () => {
+  const { playlistStreamUrls, normalizeStreamUrls, formatStreamDiagnostic } = await import('../util.js');
+  const entries = parsePls(`[playlist]
+File1=https://ice4.somafm.com/groovesalad-128-mp3
+File2=https://ice2.somafm.com/groovesalad-128-mp3
+File3=http://ice9.somafm.com/groovesalad-128-mp3
+File4=https://ice4.somafm.com/groovesalad-128-mp3
+File5=https://ice5.somafm.com/groovesalad-128-mp3`);
+  assert.deepEqual(playlistStreamUrls(entries), [
+    'https://ice4.somafm.com/groovesalad-128-mp3',
+    'https://ice2.somafm.com/groovesalad-128-mp3',
+    'https://ice5.somafm.com/groovesalad-128-mp3',
+  ]);
+  assert.deepEqual(normalizeStreamUrls(['https://b.example/s'], 'https://a.example/s'),
+    ['https://a.example/s', 'https://b.example/s']);
+  assert.match(formatStreamDiagnostic({
+    at: '2026-12-29T17:00:00Z', title: 'Groove Salad', result: 'failed',
+    hostsTried: ['ice4.somafm.com', 'ice2.somafm.com'], errorName: 'StallTimeout',
+    readyState: 0, networkState: 2,
+  }), /hosts tried: ice4\.somafm\.com, ice2\.somafm\.com.*StallTimeout/);
+  assert.match(formatStreamDiagnostic(null), /none recorded/);
+});
+
+test('normalizeStreams preserves streamUrls fallbacks', () => {
+  const [stream] = normalizeStreams([{
+    id: 'soma:groovesalad', title: 'Groove Salad', source: 'somafm',
+    playlistUrl: 'https://api.somafm.com/groovesalad.pls',
+    streamUrl: 'https://ice4.somafm.com/groovesalad-128-mp3',
+    streamUrls: ['https://ice4.somafm.com/groovesalad-128-mp3', 'https://ice2.somafm.com/groovesalad-128-mp3'],
+  }]);
+  assert.equal(stream.streamUrls.length, 2);
+  assert.equal(stream.streamUrl, stream.streamUrls[0]);
+});
+
+test('app wiring: pre-resolved streams, synchronous play, fallbacks, SomaFM last', () => {
+  // Playlists resolve at Discover/subscribe/add/init time, not in the tap.
+  assert.match(app, /prefetchStreamUrls\(somaState\.channels\)/);
+  assert.match(app, /prefetchStreamUrls\(\[record\]\)/);
+  assert.match(app, /prefetchStreamUrls\(streams\)/);
+  // Known URLs start synchronously; fallbacks with a 15s stall window.
+  assert.match(app, /const LIVE_STALL_MS = 15_000/);
+  assert.match(app, /playLiveWithFallbacks/);
+  assert.match(app, /attemptLiveUrl/);
+  assert.doesNotMatch(app, /audioUrl = await resolveStreamUrl\(stream\)/);
+  // Diagnostics recorded + shown in Advanced.
+  assert.match(app, /lastStreamDiagnostic/);
+  assert.match(app, /formatStreamDiagnostic\(lastStreamDiagnostic\)/);
+  // Discover order: Live, Trending, topics, SomaFM last.
+  const discover = app.slice(app.indexOf('function discoverView()'));
+  const order = ['liveSectionHtml()', "'<h2>Trending</h2>'", 'Topics are editable', 'somaSectionHtml()']
+    .map((needle) => discover.indexOf(needle));
+  assert.ok(order.every((i) => i >= 0), `missing section: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});

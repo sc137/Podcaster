@@ -73,10 +73,13 @@ everyone.
   their show page. Both MP3 streams and HLS streams play (HLS uses your
   browser's built-in support on Safari/iOS, and a bundled copy of
   [hls.js](https://github.com/video-dev/hls.js) on Chromium/Firefox).
-- **Streams (SomaFM and manual)** — a SomaFM row in Discover lists all
-  [SomaFM](https://somafm.com) channels with artwork and genre; tap to
-  listen live, Subscribe to keep a channel in your Library, and search
-  finds channels by name or genre (try "groove salad" or "ambient").
+- **Streams (SomaFM and manual)** — a SomaFM section at the bottom of
+  Discover lists all [SomaFM](https://somafm.com) channels with artwork
+  and genre; tap to listen live, Subscribe to keep a channel in your
+  Library, and search finds channels by name or genre (try "groove
+  salad" or "ambient"). Channel playlists are resolved in advance and
+  every stream host is kept as a fallback, so playback starts on tap
+  and a slow or dead host rolls over to the next.
   Settings → Add a live stream by URL accepts any other internet-radio
   stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
   SomaFM station page. Subscribed streams live under Streams in your

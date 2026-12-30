@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1379,6 +1379,7 @@ let pausedAt = null; // ms epoch when playback last paused (resume decision)
 let resumeBusy = false; // a resume/recovery attempt is in flight
 let lastResumeDiagnostic = LS.get('lastResumeDiagnostic', null);
 let lastMediaSessionPlayAt = LS.get('lastMediaSessionPlayAt', null);
+let lastStreamDiagnostic = LS.get('lastStreamDiagnostic', null);
 let currentObjectUrl = null;
 let sleepTimerId = null;
 let sleepAtEpisodeEnd = false;
@@ -2127,6 +2128,80 @@ function playWithStallWatch(timeoutMs = 3000) {
   });
 }
 
+// Icecast hosts can take seconds to deliver first audio; the 3s
+// stall watch that suits episode resume declared SomaFM dead while
+// it was still connecting (user report 2026-12-29). Live/radio
+// attempts get 15s, then the next playlist host is tried.
+const LIVE_STALL_MS = 15_000;
+
+function recordStreamDiagnostic(diag) {
+  lastStreamDiagnostic = diag;
+  LS.set('lastStreamDiagnostic', diag);
+}
+
+/** Candidate URLs for a live episode: current first, then fallbacks. */
+function liveCandidateUrls(ep) {
+  return normalizeStreamUrls(ep?.streamUrls, ep?.audioUrl);
+}
+
+/**
+ * Point the element at one live URL and start playing. The src set
+ * and play() call happen synchronously in the caller's tap handler
+ * (no await before them) so iOS honors the user gesture; only the
+ * returned promise is async. HLS via hls.js is the exception — it
+ * needs its script/manifest — and falls back to attachAudioSource.
+ */
+function attemptLiveUrl(ep, url) {
+  ep.audioUrl = url;
+  if (isHlsStream(url, ep.audioType) && !nativeHls()) {
+    return attachAudioSource(ep).then(() => playWithStallWatch(LIVE_STALL_MS));
+  }
+  destroyHls();
+  audio.src = url;
+  try { audio.load(); } catch { /* element not ready */ }
+  audio.playbackRate = 1;
+  applyVolume();
+  return playWithStallWatch(LIVE_STALL_MS);
+}
+
+/**
+ * Try each candidate host until one plays. First attempt starts
+ * synchronously (see attemptLiveUrl); later attempts follow an
+ * error/stall. Records a diagnostic (hosts tried, error name,
+ * ready/network state) for Settings → Advanced → Diagnostics.
+ */
+async function playLiveWithFallbacks(ep) {
+  const candidates = liveCandidateUrls(ep);
+  const hostsTried = [];
+  let lastError = null;
+  setResumeBusy(true);
+  try {
+    for (const url of candidates) {
+      hostsTried.push(streamHost(url));
+      try {
+        await attemptLiveUrl(ep, url);
+        recordStreamDiagnostic({
+          at: new Date().toISOString(), title: ep.title, result: 'playing',
+          hostsTried, errorName: '',
+          readyState: audio.readyState, networkState: audio.networkState,
+        });
+        return true;
+      } catch (e) {
+        lastError = e;
+        if (!current || episodeKey(current.ep) !== episodeKey(ep)) return false;
+      }
+    }
+    recordStreamDiagnostic({
+      at: new Date().toISOString(), title: ep.title, result: 'failed',
+      hostsTried, errorName: lastError?.name || 'Error',
+      readyState: audio.readyState, networkState: audio.networkState,
+    });
+    return false;
+  } finally {
+    setResumeBusy(false);
+  }
+}
+
 async function reloadCurrentSource(pos) {
   const key = episodeKey(current.ep);
   destroyHls();
@@ -2241,7 +2316,17 @@ function resumePlayback(source = 'app') {
         : (audio.currentTime > 0 ? audio.currentTime : (progress[key]?.pos || 0)));
     let lastError = null;
     try {
-      if (decision.strategy === 'reload') {
+      if (current.ep.live) {
+        // Radio/live: try the loaded host, then every playlist
+        // fallback, 15s stall window each — a single slow/dead
+        // icecast host must not read as "stream ended".
+        const ok = await playLiveWithFallbacks(current.ep);
+        if (!ok) {
+          const err = new Error('Live stream hosts unreachable.');
+          err.name = lastStreamDiagnostic?.errorName || 'StallTimeout';
+          throw err;
+        }
+      } else if (decision.strategy === 'reload') {
         await reloadCurrentSource(pos);
         await playWithStallWatch();
       } else {
@@ -2703,10 +2788,11 @@ function registerShows(shows) {
 // ------------------------------------------------------------ radio streams
 // SomaFM channels + manual stream URLs. A stream subscription is
 // { id, somaId, title, description, genre, image, playlistUrl,
-// streamUrl, source, link, addedAt }; playback reuses the live
+// streamUrl, streamUrls, source, link, addedAt }; playback reuses the live
 // player mode via an episode-like { live: true, stream: true }.
-// SomaFM's channels.json is CORS-enabled; .pls playlists resolve to
-// a direct icecast URL at play/subscribe time so hosts can rotate.
+// SomaFM's channels.json is CORS-enabled; .pls playlists are
+// pre-resolved (all hosts kept as fallbacks) when Discover loads
+// and at subscribe/add time, never inside the play tap.
 const SOMA_CHANNELS_URL = 'https://somafm.com/channels.json';
 let somaState = { channels: null, error: '', loading: false };
 const streamRegistry = new Map(); // stream id -> stream record (cards/rows)
@@ -2728,6 +2814,11 @@ async function loadSomaChannels() {
     somaState.channels = mapSomaChannels(await res.json());
     somaState.error = '';
     registerStreams(somaState.channels);
+    // Pre-resolve every channel's .pls now, in the background, so a
+    // later play tap can set src + play() synchronously. Resolving
+    // inside the tap lost iOS's user-gesture allowance across the
+    // playlist fetch and playback never started (2026-12-29).
+    prefetchStreamUrls(somaState.channels);
   } catch (e) {
     somaState.error = e.message || 'SomaFM channels unavailable right now.';
     somaState.channels = [];
@@ -2738,18 +2829,41 @@ async function loadSomaChannels() {
   return somaState.channels;
 }
 
+/** Store resolved direct URLs (+ fallbacks) on every copy of a stream. */
+function applyStreamUrls(stream, urls) {
+  const clean = normalizeStreamUrls(urls);
+  if (!clean.length) return clean;
+  stream.streamUrls = clean;
+  stream.streamUrl = clean[0];
+  const registered = streamRegistry.get(stream.id);
+  if (registered && registered !== stream) {
+    registered.streamUrls = clean;
+    registered.streamUrl = clean[0];
+  }
+  const subscribed = streams.find((item) => item.id === stream.id);
+  if (subscribed && subscribed !== stream) {
+    subscribed.streamUrls = clean;
+    subscribed.streamUrl = clean[0];
+    saveStreams();
+  }
+  return clean;
+}
+
 /**
- * Resolve a stream record to a direct audio URL. Playlist URLs
- * (.pls/.m3u) are fetched and parsed (direct first, own proxy on
- * CORS failure — a playlist is just a text file); the first https
- * entry wins. Direct/HLS URLs pass through. Throws user-readable.
+ * Resolve a stream record to direct audio URLs, playlist order
+ * preserved as host fallbacks. Playlist URLs (.pls/.m3u) are
+ * fetched and parsed (direct first, own proxy on CORS failure — a
+ * playlist is just a text file). Direct/HLS URLs pass through.
+ * Throws user-readable. Callers pre-resolve at Discover/subscribe/
+ * add time; play taps use the stored URLs synchronously.
  */
-async function resolveStreamUrl(stream) {
-  if (stream.streamUrl) return stream.streamUrl;
+async function resolveStreamUrls(stream) {
+  const known = normalizeStreamUrls(stream.streamUrls, stream.streamUrl);
+  if (known.length) return applyStreamUrls(stream, known);
   if (!stream.playlistUrl) throw new Error('This stream has no playable URL.');
   const classified = classifyStreamUrl(stream.playlistUrl);
   if (classified.kind === 'invalid') throw new Error(classified.error);
-  if (classified.kind !== 'playlist') return stream.playlistUrl;
+  if (classified.kind !== 'playlist') return applyStreamUrls(stream, [stream.playlistUrl]);
   let text;
   try {
     ({ text } = await fetchFeedText(stream.playlistUrl, {
@@ -2759,20 +2873,45 @@ async function resolveStreamUrl(stream) {
     throw new Error(`Could not read that stream playlist from the browser (${e.message}). The playlist host may not allow browsers to read it; a feed proxy in Settings → Advanced can fetch it, or use the direct stream URL instead.`);
   }
   const entries = classified.format === 'pls' ? parsePls(text) : parseM3u(text);
-  const https = entries.find((entry) => /^https:\/\//i.test(entry.url));
-  if (!https) {
+  const urls = playlistStreamUrls(entries);
+  if (!urls.length) {
     throw new Error(entries.length
       ? 'That playlist only lists http:// streams, which browsers block as mixed content on an HTTPS page.'
       : 'That playlist did not contain a stream URL.');
   }
-  return https.url;
+  return applyStreamUrls(stream, urls);
 }
 
-function streamEpisode(stream, audioUrl) {
+async function resolveStreamUrl(stream) {
+  return (await resolveStreamUrls(stream))[0];
+}
+
+// Background playlist pre-resolution, small concurrency pool.
+// Failures are silent here: the play tap retries resolution and
+// surfaces the error then.
+const streamPrefetching = new Set();
+function prefetchStreamUrls(list) {
+  const queue = (list || []).filter((stream) => stream?.playlistUrl
+    && !normalizeStreamUrls(stream.streamUrls, stream.streamUrl).length
+    && !streamPrefetching.has(stream.id));
+  for (const stream of queue) streamPrefetching.add(stream.id);
+  const worker = async () => {
+    while (queue.length) {
+      const stream = queue.shift();
+      try { await resolveStreamUrls(stream); } catch { /* tap retries */ }
+      streamPrefetching.delete(stream.id);
+    }
+  };
+  for (let i = 0; i < Math.min(4, queue.length); i += 1) worker();
+}
+
+function streamEpisode(stream, urls) {
+  const clean = normalizeStreamUrls(urls, stream.streamUrl);
   return {
     guid: `stream:${stream.id}`,
     title: stream.title,
-    audioUrl,
+    audioUrl: clean[0] || '',
+    streamUrls: clean,
     audioType: '',
     image: stream.image || '',
     description: stream.description || '',
@@ -2792,24 +2931,71 @@ function streamShow(stream) {
     description: stream.description || '',
   };
 }
+
+/**
+ * Start a stream whose URLs are already resolved. Everything up to
+ * play() is synchronous in the tap handler (src set inside
+ * playLiveWithFallbacks → attemptLiveUrl), preserving iOS's
+ * user-gesture allowance. Host fallbacks + 15s stall windows are
+ * handled there; busy state shows while connecting.
+ */
+function startStream(stream, urls) {
+  saveCurrentProgress();
+  const ep = streamEpisode(stream, urls);
+  current = { ep: snapshotEpisode(ep), show: snapshotShow(streamShow(stream)) };
+  processDeferredRetentionDeletes();
+  currentChaptersKey = episodeKey(ep);
+  currentChapters = [];
+  if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
+  if (progress[episodeKey(ep)]) { delete progress[episodeKey(ep)]; saveProgress(); }
+  setMediaSession();
+  updatePlayerUi();
+  render();
+  const attempt = playLiveWithFallbacks(current.ep);
+  attempt.then(async (ok) => {
+    if (!ok) {
+      toast('Live stream could not start. It may have ended, or the stream host is unreachable.', 6000);
+    }
+    setMediaSession();
+    persistNowPlaying();
+    updatePlayerUi();
+    render();
+  });
+  return attempt;
+}
+
 async function playStream(stream) {
   const key = `stream:${stream.id}`;
   if (current && episodeKey(current.ep) === key) { togglePlay(); render(); return; }
-  let audioUrl;
+  const known = normalizeStreamUrls(stream.streamUrls, stream.streamUrl);
+  if (known.length) {
+    // Synchronous path: no await before src/play().
+    await startStream(stream, known);
+    return;
+  }
+  // Not pre-resolved yet (prefetch still running or failed): resolve
+  // now and store for next time. This tap may lose the iOS gesture
+  // allowance, but the stored URLs make the next tap synchronous.
+  let urls;
   try {
-    audioUrl = await resolveStreamUrl(stream);
+    urls = await resolveStreamUrls(stream);
   } catch (e) {
     toast(e.message, 8000, { error: true });
     return;
   }
-  await playEpisode(streamEpisode(stream, audioUrl), streamShow(stream));
-  render();
+  await startStream(stream, urls);
 }
 function subscribeStream(stream) {
   if (isStreamSubscribed(stream.id)) return;
   const previousCount = subscriptions.length + streams.length;
-  streams.push({ ...stream, addedAt: new Date().toISOString() });
+  const record = { ...stream, addedAt: new Date().toISOString() };
+  streams.push(record);
+  registerStreams([record]);
   saveStreams();
+  // Resolve the playlist in the background and persist the direct
+  // URLs + fallbacks on the subscription, so Library play taps are
+  // synchronous from the start.
+  prefetchStreamUrls([record]);
   requestPersistentStorageAfterFirstSubscription(previousCount);
   toast(`Subscribed to ${stream.title}. Find it under Streams in your Library.`);
 }
@@ -3169,7 +3355,6 @@ function discoverView() {
     return html;
   }
   html += liveSectionHtml();
-  html += somaSectionHtml();
   html += '<h2>Trending</h2>';
   if (trending?.length) {
     html += `<div class="hscroll" data-scroll-key="trending">${trending.map(showCard).join('')}</div>`;
@@ -3186,6 +3371,9 @@ function discoverView() {
     else html += '<p class="spinner">Loading…</p>';
   }
   html += '<p class="muted small">Topics are editable in Settings.</p>';
+  // SomaFM last (user request 2026-12-29): podcasts first, radio
+  // at the very bottom of Discover.
+  html += somaSectionHtml();
   return html;
 }
 
@@ -4946,10 +5134,10 @@ function settingsView() {
       <section class="advanced-card" aria-labelledby="advancedDiagnosticsHeading">
       <div class="advanced-card-head">
         <h3 id="advancedDiagnosticsHeading">Diagnostics</h3>
-        <span class="status-chip ${lastResumeDiagnostic ? 'is-on' : ''}">${lastResumeDiagnostic ? 'Recorded' : 'No data'}</span>
+        <span class="status-chip ${(lastResumeDiagnostic || lastStreamDiagnostic) ? 'is-on' : ''}">${(lastResumeDiagnostic || lastStreamDiagnostic) ? 'Recorded' : 'No data'}</span>
       </div>
       <p class="advanced-purpose">Last resume and media-session details for troubleshooting playback.</p>
-      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}</p>
+      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}<br>${esc(formatStreamDiagnostic(lastStreamDiagnostic))}</p>
       </section>
     </details>
 
@@ -5630,6 +5818,7 @@ async function handleAction(action, el) {
       pausedAt = null;
       lastResumeDiagnostic = null;
       lastMediaSessionPlayAt = null;
+      lastStreamDiagnostic = null;
       if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
       audio.removeAttribute('src');
       if ('mediaSession' in navigator) {
@@ -5767,6 +5956,7 @@ document.addEventListener('submit', async (e) => {
           return;
         }
         if (name) stream = { ...stream, title: name };
+        await resolveStreamUrls(stream).catch(() => {});
       } else {
         stream = {
           id: manualStreamId(rawUrl),
@@ -5777,15 +5967,16 @@ document.addEventListener('submit', async (e) => {
           image: '',
           playlistUrl: classified.kind === 'playlist' ? rawUrl : '',
           streamUrl: classified.kind === 'playlist' ? '' : rawUrl,
+          streamUrls: classified.kind === 'playlist' ? [] : [rawUrl],
           source: 'manual',
           link: '',
         };
         // Resolve playlists now so a dead/CORS-blocked playlist fails
         // here with a clear message, not later at play time; the
         // resolved URL also gives a fallback title from the playlist.
-        const resolved = await resolveStreamUrl(stream);
+        const resolvedUrls = await resolveStreamUrls(stream);
         if (!stream.title) {
-          try { stream.title = new URL(resolved).hostname; } catch { stream.title = 'Live stream'; }
+          try { stream.title = new URL(resolvedUrls[0]).hostname; } catch { stream.title = 'Live stream'; }
         }
       }
       if (isStreamSubscribed(stream.id)) {
@@ -6071,6 +6262,9 @@ async function init() {
   await refreshDownloadIndex();
   await restoreNowPlaying();
   render();
+  // Pre-resolve subscribed stream playlists so Library play taps
+  // are synchronous (v1.14.0 records carry no direct URLs yet).
+  prefetchStreamUrls(streams);
   loadLive();
   // Tick every 30s; loadLive itself enforces the 5-minute TTL and
   // the post-swipe quiet window, so ticks are cheap no-ops until a

@@ -1172,8 +1172,10 @@ export function parseSomaStationUrl(raw) {
 /**
  * Map one channels.json entry to a stream record. The highest-quality
  * MP3 playlist wins (broadest browser support); AAC only if no MP3.
- * streamUrl stays '' until the .pls is resolved at play/subscribe
- * time, so the icecast host can rotate between sessions.
+ * streamUrl/streamUrls stay empty until the .pls is pre-resolved
+ * when Discover loads (never inside the play tap — iOS drops the
+ * user-gesture allowance across the fetch). All playlist hosts are
+ * kept as fallbacks.
  */
 export function mapSomaChannel(channel) {
   if (!channel?.id || !channel?.title) return null;
@@ -1191,6 +1193,7 @@ export function mapSomaChannel(channel) {
     image: upgradeArtworkUrl(channel.xlimage || channel.largeimage || channel.image || ''),
     playlistUrl: pick?.url || '',
     streamUrl: '',
+    streamUrls: [],
     source: 'somafm',
     link: `https://somafm.com/player24/station/${channel.id}`,
     listeners: String(channel.listeners || ''),
@@ -1220,6 +1223,37 @@ export function somaSearchMatches(channels, query) {
   });
 }
 
+/** Dedupe https stream URLs, preserving playlist order (File1..N). */
+export function normalizeStreamUrls(urls, primary = '') {
+  const out = [];
+  for (const raw of [primary, ...(Array.isArray(urls) ? urls : [])]) {
+    const url = String(raw || '').trim();
+    if (/^https:\/\//i.test(url) && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+/** All https stream URLs from parsed playlist entries, in order. */
+export function playlistStreamUrls(entries) {
+  return normalizeStreamUrls((entries || []).map((entry) => entry?.url));
+}
+
+/** Hostname for diagnostics, never the full (possibly tokened) URL. */
+export function streamHost(url) {
+  try { return new URL(String(url || '')).hostname; } catch { return 'unknown host'; }
+}
+
+/** One-line stream failure/success diagnostic for Advanced. */
+export function formatStreamDiagnostic(diag) {
+  if (!diag) return 'Last stream attempt: none recorded yet.';
+  const when = diag.at ? new Date(diag.at).toLocaleString() : 'unknown time';
+  const hosts = (diag.hostsTried || []).join(', ') || 'no host';
+  const err = diag.errorName ? `, error ${diag.errorName}` : '';
+  return `Last stream attempt: ${diag.result || 'unknown'} at ${when} `
+    + `(${diag.title || 'stream'}; hosts tried: ${hosts}; `
+    + `readyState ${diag.readyState}, networkState ${diag.networkState}${err}).`;
+}
+
 /**
  * Validate/normalize persisted or backup-imported stream
  * subscriptions. One entry per id (first wins); entries need an id,
@@ -1231,7 +1265,8 @@ export function normalizeStreams(value) {
   for (const item of value) {
     const id = String(item?.id || '').trim();
     const title = String(item?.title || '').trim();
-    const streamUrl = String(item?.streamUrl || '').trim();
+    const streamUrls = normalizeStreamUrls(item?.streamUrls, item?.streamUrl);
+    const streamUrl = streamUrls[0] || '';
     const playlistUrl = String(item?.playlistUrl || '').trim();
     if (!id || !title || (!streamUrl && !playlistUrl) || byId.has(id)) continue;
     byId.set(id, {
@@ -1243,6 +1278,7 @@ export function normalizeStreams(value) {
       image: upgradeArtworkUrl(item.image || ''),
       playlistUrl,
       streamUrl,
+      streamUrls,
       source: item.source === 'somafm' ? 'somafm' : 'manual',
       link: String(item.link || ''),
       addedAt: String(item.addedAt || ''),
