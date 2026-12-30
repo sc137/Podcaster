@@ -2,8 +2,8 @@
 // Sync new-episode checks (Chromium installed PWAs only; Safari/iOS and
 // Firefox do not implement Periodic Background Sync).
 //
-// All paths are relative so the app works under a GitHub Pages subpath
-// (https://sc137.github.io/Podcaster-by-Muse/).
+// All paths are relative, so the same shell works at the canonical
+// https://podcaster.scivx.net/ origin and under a GitHub Pages subpath.
 //
 // vendor/hls.min.js (HLS playback on Chromium/Firefox) is deliberately
 // NOT precached: it is ~625 KB and lazy-loaded only for HLS live
@@ -15,7 +15,7 @@
 // IndexedDB ('kv' store). Background check results are written to
 // kv/inbox for the app to pick up on next open.
 
-const CACHE = 'podcast-player-shell-v63';
+const CACHE = 'podcast-player-shell-v64';
 const SHELL = [
   './',
   'index.html',

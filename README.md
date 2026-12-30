@@ -6,14 +6,45 @@ A friendly podcast player that runs in your browser — no account, no
 app store, and your subscriptions, progress, and downloads stay on
 your device.
 
-**▶ [Open the player](https://sc137.github.io/Podcaster-by-Muse/)** —
+**▶ [Open the player](https://podcaster.scivx.net/)** —
 it works right away in the browser, and you can install it like a
 regular app (see [Quick start](#quick-start)).
 
 Made by [Sable Cantus](https://cantus.us/projects) ·
-[Source on GitHub](https://github.com/sc137/Podcaster-by-Muse)
+[Source on GitHub](https://github.com/sc137/Podcaster)
 
 <br clear="left">
+
+## Moved to podcaster.scivx.net
+
+Podcaster's address is now **<https://podcaster.scivx.net/>**, and the
+source repository is now
+[github.com/sc137/Podcaster](https://github.com/sc137/Podcaster).
+The former `sc137.github.io/Podcaster-by-Muse/` address no longer
+serves the app.
+
+Browser data is **per origin**: subscriptions, progress, settings, and
+downloads saved under the old address do not automatically appear at
+the new one. To move:
+
+1. If the old installed app or browser tab still opens (it may work
+   offline from its cached shell), do **not** delete it yet. Open
+   **Settings → Your Data → Export JSON backup** there. OPML export
+   also works if you only need subscriptions.
+2. At <https://podcaster.scivx.net/>, open **Settings → Your Data →
+   Import JSON backup** (or **Settings → Subscriptions → Import
+   OPML**) and choose that file.
+3. Reinstall Podcaster from the new address if you use it as an
+   installed app, then remove the old installation.
+
+If the old address no longer opens and you have no earlier JSON/OPML
+export, the browser data under that origin cannot be recovered from
+the new address — a backup file is required. JSON backups do not
+include downloaded audio, a Podcast Index key/secret, or a feed-proxy
+template; downloads need to be fetched again and Advanced credentials
+re-entered. If you run the sample feed-proxy Worker, also update its
+`ALLOWED_ORIGIN` to `https://podcaster.scivx.net` (see
+[Your own feed proxy](#your-own-feed-proxy-advanced-optional)).
 
 ## What is a podcast?
 
@@ -174,7 +205,7 @@ everyone.
 
 ## Quick start
 
-1. **Open [the player](https://sc137.github.io/Podcaster-by-Muse/)** in
+1. **Open [the player](https://podcaster.scivx.net/)** in
    your browser.
 2. **Install it (optional, recommended)** so it opens like a normal app:
    - **Windows (Edge):** click the install icon in the address bar, or
@@ -332,7 +363,10 @@ Setup takes a few minutes:
 2. **Worker → Settings → Variables and Secrets:** add a secret named
    `PROXY_SECRET` with a long random value. Optionally add
    `ALLOWED_ORIGIN` if you self-host Podcaster somewhere other than
-   `https://sc137.github.io`.
+   `https://podcaster.scivx.net`. If your Worker was deployed from an
+   older sample, update/redeploy it (or set `ALLOWED_ORIGIN` to
+   `https://podcaster.scivx.net`) so the browser accepts its CORS
+   responses from Podcaster's new address.
 3. **Optional: narrow `ALLOWED_HOSTS`** in the Worker. By default it
    is empty and the Worker may fetch any public HTTPS feed host —
    the secret is the gate, and local/private addresses are always
@@ -530,7 +564,7 @@ gaps).
 Workarounds that do help:
 
 - **Resume deep link:** open the app with `#resume` at the end of
-  its address (e.g. `https://sc137.github.io/Podcaster-by-Muse/#resume`)
+  its address (e.g. `https://podcaster.scivx.net/#resume`)
   to restore the last episode/stream with the player open and Play
   focused — one tap resumes. `#resume-play` also attempts playback
   immediately; iOS may refuse without a tap, leaving the player
@@ -606,8 +640,9 @@ python3 -m http.server 8000
 
 Service workers need a secure context; `localhost` counts, as does any
 HTTPS host. Note: Podcast Robot browser access is per-origin
-allow-listed (this site's origin was added 2026-12-23), so on
-`localhost` or a new domain Robot calls return 403 and the app falls
+allow-listed (the former `https://sc137.github.io` origin was added
+2026-12-23; `https://podcaster.scivx.net` is pending allow-listing),
+so on `localhost` or a new domain Robot calls return 403 and the app falls
 back to an optional Podcast Index key, then Apple. To get a new origin
 allow-listed, email info@podcastindex.org with the origin and a line
 about the app.

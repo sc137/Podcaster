@@ -12,8 +12,10 @@
 //   2. Paste this file as the Worker code and deploy.
 //   3. Worker -> Settings -> Variables and Secrets: add a secret
 //      named PROXY_SECRET with a long random value. Optionally add
-//      ALLOWED_ORIGIN (defaults to https://sc137.github.io; set it
-//      to your Podcaster origin if you self-host).
+//      ALLOWED_ORIGIN (defaults to https://podcaster.scivx.net; set
+//      it to your Podcaster origin if you self-host). Workers deployed
+//      from an older sample must be updated/redeployed after the
+//      domain move, or set ALLOWED_ORIGIN explicitly.
 //   4. Optional: narrow ALLOWED_HOSTS below to specific feed hosts.
 //      By default it is empty, which allows any public HTTPS host —
 //      the secret is the gate. Narrow it if you only use a few hosts.
@@ -64,7 +66,7 @@ const MAX_CONTENT_LENGTH = 20_000_000; // refuse absurdly large "feeds"
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
 function corsHeaders(env, request) {
-  const allowedOrigin = env.ALLOWED_ORIGIN || 'https://sc137.github.io';
+  const allowedOrigin = env.ALLOWED_ORIGIN || 'https://podcaster.scivx.net';
   const origin = request.headers.get('Origin') || '';
   // Reflect only the configured origin (or '*' if you deliberately
   // set ALLOWED_ORIGIN="*" — not recommended; the secret is then the

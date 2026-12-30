@@ -182,7 +182,7 @@ test('README documents proxy setup and security without the featured show', () =
 const ENV = { PROXY_SECRET: 's3cret' };
 const proxyRequest = (target, { secret = 's3cret', headers = {}, method = 'GET' } = {}) => new Request(
   `https://proxy.example.workers.dev/${secret}/?url=${encodeURIComponent(target)}`,
-  { method, headers: { Origin: 'https://sc137.github.io', ...headers } },
+  { method, headers: { Origin: 'https://podcaster.scivx.net', ...headers } },
 );
 
 test('worker requires the shared secret and only proxies GET', async () => {
@@ -309,11 +309,11 @@ test('worker forwards no cookies/auth and adds CORS + no-store', async () => {
   };
   try {
     const res = await worker.fetch(proxyRequest('https://twit.memberfulcontent.com/abc?auth=tok', {
-      headers: { Cookie: 'session=xyz', Authorization: 'Bearer nope', Referer: 'https://sc137.github.io/' },
+      headers: { Cookie: 'session=xyz', Authorization: 'Bearer nope', Referer: 'https://podcaster.scivx.net/' },
     }), ENV);
     assert.equal(res.status, 200);
     assert.equal(await res.text(), '<rss><channel/></rss>');
-    assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://sc137.github.io');
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://podcaster.scivx.net');
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
     assert.equal(res.headers.get('Set-Cookie'), null);
     assert.equal(seen.url, 'https://twit.memberfulcontent.com/abc?auth=tok');
@@ -332,7 +332,7 @@ test('worker accepts X-Proxy-Key header as an alternative to secret path', async
   try {
     const res = await worker.fetch(new Request(
       `https://proxy.example.workers.dev/?url=${encodeURIComponent('https://twit.memberfulcontent.com/abc')}`,
-      { headers: { 'X-Proxy-Key': 's3cret', Origin: 'https://sc137.github.io' } },
+      { headers: { 'X-Proxy-Key': 's3cret', Origin: 'https://podcaster.scivx.net' } },
     ), ENV);
     assert.equal(res.status, 200);
   } finally {

@@ -9,10 +9,13 @@
 // the Apple Podcasts directory (apple.js) are fallbacks behind it.
 //
 // Browser access is per-origin: the server validates the Origin header
-// (MCP spec) against an allow-list. https://sc137.github.io was added to
-// that list on 2026-12-23 (verified live: initialize / tools/list /
-// tools/call return 200 with CORS headers from that Origin; other origins
-// get HTTP 403). Caveats that follow from that:
+// (MCP spec) against an allow-list. The former https://sc137.github.io
+// origin was added to that list on 2026-12-23 (verified live:
+// initialize / tools/list / tools/call return 200 with CORS headers
+// from that Origin; other origins get HTTP 403). Podcaster has since
+// moved to https://podcaster.scivx.net, whose Origin is pending
+// allow-listing, so Robot calls currently 403 there and the app falls
+// through to its Podcast Index / Apple fallbacks. Caveats:
 //   - Moving this app to a different domain breaks Robot calls (403)
 //     until the new origin is allow-listed; ask via info@podcastindex.org
 //     with the origin and a line about the app (per the server's own 403

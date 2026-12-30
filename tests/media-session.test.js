@@ -14,9 +14,9 @@ test('playbackState is explicit: paused while loaded, none only when empty', () 
 });
 
 test('artwork for MediaMetadata is absolute https, icon fallback', () => {
-  const base = 'https://sc137.github.io/Podcaster-by-Muse/';
+  const base = 'https://podcaster.scivx.net/';
   assert.equal(absoluteArtworkUrl('http://cdn.example.com/art.jpg', base), 'https://cdn.example.com/art.jpg');
-  assert.equal(absoluteArtworkUrl('icon-512.png', base), 'https://sc137.github.io/Podcaster-by-Muse/icon-512.png');
+  assert.equal(absoluteArtworkUrl('icon-512.png', base), 'https://podcaster.scivx.net/icon-512.png');
   assert.equal(absoluteArtworkUrl('', base), '');
   assert.equal(absoluteArtworkUrl('javascript:alert(1)', base), '');
   assert.match(app, /new URL\('icon-512\.png', location\.href\)/);

@@ -6,9 +6,10 @@
 //   - Podcast Robot MCP (https://podcastindexrobot.com/mcp) — keyless
 //     Podcast Index data: search, trending, show metadata, and live
 //     shows (live_now), tried first for those. Browser access is
-//     per-origin allow-listed; https://sc137.github.io was added
-//     2026-12-23 (verified live). See robot.js for protocol details
-//     and the domain-move caveat.
+//     per-origin allow-listed; the former https://sc137.github.io
+//     origin was added 2026-12-23, while https://podcaster.scivx.net
+//     is pending allow-listing after the domain move. See robot.js
+//     for protocol details and the domain-move caveat.
 //   - Each show's RSS feed directly — tried FIRST for episode lists
 //     (freshest: directories crawl feeds on their own schedule and can
 //     lag days behind a new episode; richest: full show notes,
@@ -42,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.15.3';
+const APP_VERSION = '1.15.4';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -5238,6 +5239,11 @@ function onboardingView() {
       </div>
       <p class="hint">Already use another podcast app? Import OPML instead
       brings your subscriptions over and skips this setup.</p>
+      <p class="hint">Moving from Podcaster's old address? Browser data is
+      per origin, so it does not carry over automatically. Import a JSON
+      backup from Settings → Your Data, or an OPML export here. If the old
+      installed app still opens, export there first and do not delete it
+      until the import succeeds.</p>
     </div>`;
   }
 
@@ -5391,6 +5397,17 @@ function settingsView() {
          <p class="hint">Installed, the app launches offline and keeps downloads on the device.</p>`}
 
     <h2>Your Data</h2>
+    <div class="notice warn">
+      <h3>Podcaster moved to podcaster.scivx.net</h3>
+      <p class="small">Browser data is per origin: subscriptions, progress,
+        settings, and downloads saved under the old address do not appear
+        here automatically. If the old installed app still opens, export a
+        JSON backup there first (OPML for subscriptions only), then import
+        it below. Do not delete the old installation until the import
+        succeeds. If the old address no longer opens, an earlier backup
+        file is required. Downloaded audio, Podcast Index credentials, and
+        feed-proxy templates are not in JSON backups.</p>
+    </div>
     <p class="muted">Subscriptions, progress, queue and settings live in this browser's local storage. Downloaded episodes live in IndexedDB on this device. Nothing is sent anywhere except the requests needed to search directories and fetch feeds/audio. No accounts, no analytics, no tracking.</p>
     ${formatStorageStatus(storageStatus).map((line) => `<p class="muted small">${esc(line)}</p>`).join('')}
     <div class="field">
@@ -5455,7 +5472,7 @@ function settingsView() {
         restriction called CORS). Your own proxy fetches those feeds
         for you. If you run one (for example a free Cloudflare
         Worker; a secure sample is
-        in <a href="https://github.com/sc137/Podcaster-by-Muse/blob/main/examples/cloudflare-worker.js" target="_blank" rel="noopener noreferrer">examples/cloudflare-worker.js</a>),
+        in <a href="https://github.com/sc137/Podcaster/blob/main/examples/cloudflare-worker.js" target="_blank" rel="noopener noreferrer">examples/cloudflare-worker.js</a>),
         paste its URL template here with <code>{url}</code> where the
         feed address belongs, for example
         <code>https://my-proxy.example.workers.dev/SECRET/?url={url}</code>.
@@ -5512,7 +5529,7 @@ function settingsView() {
     </div>
     <p class="hint">Run setup again reopens the welcome setup (your current topics are prefilled).</p>
     <p class="hint">Checks for a newer version and reloads if one is found. Your subscriptions, progress, downloads, Podcast Index key and feed proxy are kept.</p>
-    <p class="muted">No account and no server of its own — your subscriptions, progress and downloads stay on this device. Search and discovery use Podcast Robot (Podcast Index data); episodes and show notes come from each show's RSS feed, through your feed proxy when configured, with directory fallbacks for public feeds. <a href="https://github.com/sc137/Podcaster-by-Muse#readme" target="_blank" rel="noopener noreferrer">Full details in the project README</a>.</p>
+    <p class="muted">No account and no server of its own — your subscriptions, progress and downloads stay on this device. Search and discovery use Podcast Robot (Podcast Index data); episodes and show notes come from each show's RSS feed, through your feed proxy when configured, with directory fallbacks for public feeds. <a href="https://github.com/sc137/Podcaster#readme" target="_blank" rel="noopener noreferrer">Full details in the project README</a>.</p>
     <h3>What is a podcast?</h3>
     <p class="muted">A podcast is simply an <a href="https://en.wikipedia.org/wiki/RSS" target="_blank" rel="noopener noreferrer">RSS</a> feed with an audio file, like an MP3, attached to each episode. There is no central podcast authority or required hosting service. You can record your own audio, publish your own feed, and share it directly with your audience.</p>
     <p class="muted">Many thanks to <a href="https://archive.org/details/the-history-of-podcasting-adam-curry" target="_blank" rel="noopener noreferrer">Adam Curry</a> and Dave Winer for making audio broadcasting free and accessible to everyone.</p>`;

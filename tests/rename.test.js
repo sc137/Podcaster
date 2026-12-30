@@ -13,10 +13,11 @@ test('app is named Podcaster on user-facing surfaces', () => {
   assert.match(read('README.md'), /^# Podcaster$/m);
 });
 
-test('no user-facing "by Muse" name remains (URL/repo excepted)', () => {
+test('no user-facing "by Muse" name remains', () => {
   for (const f of ['app.js', 'index.html', 'manifest.webmanifest', 'README.md', 'onboarding.js']) {
-    const withoutUrls = read(f).replaceAll('Podcaster-by-Muse', '');
-    assert.doesNotMatch(withoutUrls, /Podcast Player by Muse/, f);
+    // README names the former address once in its migration note.
+    const text = read(f).replace('sc137.github.io/Podcaster-by-Muse/', '');
+    assert.doesNotMatch(text, /Podcast Player by Muse|Podcaster-by-Muse/, f);
   }
 });
 
