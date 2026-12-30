@@ -80,7 +80,10 @@ everyone.
   salad" or "ambient"). Channel playlists are resolved in advance and
   every stream host is kept as a fallback, so playback starts on tap
   and a slow or dead host rolls over to the next. A host is only
-  given up on after 20 seconds with no data arriving.
+  given up on after 20 seconds with no data arriving. SomaFM's
+  128 kbps mount is tried before the 256 kbps one, and stream URLs
+  carry Icecast's cache-buster so Safari connects directly instead
+  of stalling on the server's redirect.
   Settings → Add a live stream by URL accepts any other internet-radio
   stream: a direct MP3/AAC/HLS URL, a .pls/.m3u playlist URL, or a
   SomaFM station page. Subscribed streams live under Streams in your

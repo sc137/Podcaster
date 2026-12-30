@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.14.2';
+const APP_VERSION = '1.14.3';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1770,6 +1770,7 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
     return;
   }
   saveCurrentProgress();
+  if (!ep.live) audio.preload = 'auto';
   current = { ep: snapshotEpisode(ep), show: snapshotShow(show) };
   // The previously loaded episode is unloaded now, so any
   // after-finishing deletion deferred while it was loaded can run.
@@ -1844,7 +1845,10 @@ async function togglePlay() {
   // Connecting to a live stream: a second tap waits for the
   // in-flight attempt instead of starting a competing resume
   // (whose load() would abort the first attempt's play()).
-  if (current.ep.live && liveAttemptInFlight?.key === episodeKey(current.ep) && audio.paused) {
+  if (current.ep.live && liveAttemptInFlight?.key === episodeKey(current.ep)) {
+    // Connecting: audio.paused is already false, so falling through
+    // to the pause branch would kill the attempt the user just
+    // started (e.g. tapping the sheet play button while spinning).
     await liveAttemptInFlight.promise;
     updatePlayerUi();
     syncPlaybackIndicators();
@@ -2145,7 +2149,7 @@ function recordStreamDiagnostic(diag) {
 
 /** Candidate URLs for a live episode: current first, then fallbacks. */
 function liveCandidateUrls(ep) {
-  return normalizeStreamUrls(ep?.streamUrls, ep?.audioUrl);
+  return expandStreamCandidates(normalizeStreamUrls(ep?.streamUrls, ep?.audioUrl));
 }
 
 /**
@@ -2161,8 +2165,15 @@ function attemptLiveUrl(ep, url, isCurrent = null) {
     return attachAudioSource(ep).then(() => playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent }));
   }
   destroyHls();
-  audio.src = url;
-  try { audio.load(); } catch { /* element not ready */ }
+  // Safari: pre-append Icecast-KH's _ic2 cache-buster so the server
+  // answers 200 directly instead of 302-redirecting the media
+  // element (which stalls silent in Safari). Setting src already
+  // runs the load algorithm; an extra load() + preload="auto"
+  // makes Safari open its range/cache connections against the
+  // live stream, so live attempts use preload="none" and no
+  // explicit load(). Episodes restore preload="auto" in playEpisode.
+  audio.preload = 'none';
+  audio.src = icecastDirectUrl(url);
   audio.playbackRate = 1;
   applyVolume();
   return playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent });
@@ -2176,6 +2187,7 @@ function attemptLiveUrl(ep, url, isCurrent = null) {
 // supersedes it via the generation counter, and the stale wait
 // rejects as SupersededError instead of claiming new events.
 let liveAttemptInFlight = null; // { key, promise }
+let lastLiveOutcome = null; // { key, result: 'playing'|'failed'|'paused'|'superseded', at }
 let liveAttemptGeneration = 0;
 
 /**
@@ -2200,7 +2212,7 @@ function playLiveWithFallbacks(ep) {
     setResumeBusy(true);
     try {
       for (const url of candidates) {
-        if (!isCurrent()) return false;
+        if (!isCurrent()) { lastLiveOutcome = { key, result: 'superseded', at: Date.now() }; return false; }
         const host = streamHost(url);
         hostsTried.push(host);
         const attemptStartedAt = Date.now();
@@ -2212,6 +2224,7 @@ function playLiveWithFallbacks(ep) {
             readyState: audio.readyState, networkState: audio.networkState,
           });
           if (isCurrent()) {
+            lastLiveOutcome = { key, result: 'playing', at: Date.now() };
             recordStreamDiagnostic({
               at: new Date().toISOString(), title: ep.title, result: 'playing',
               hostsTried, attempts, errorName: '',
@@ -2228,9 +2241,18 @@ function playLiveWithFallbacks(ep) {
           lastError = e;
           // Superseded by a newer attempt/episode: stop quietly,
           // the newer loop owns the element and the diagnostic.
-          if (e?.name === 'SupersededError' || !isCurrent()) return false;
+          if (e?.name === 'SupersededError' || !isCurrent()) {
+            lastLiveOutcome = { key, result: 'superseded', at: Date.now() };
+            return false;
+          }
+          // Gesture lost (Safari autoplay block): every other host
+          // would be refused the same way. Stop now so the toast
+          // fires promptly and the next tap (URLs now known, so
+          // synchronous) can succeed.
+          if (e?.name === 'NotAllowedError') break;
           // The user paused during connecting: stop, no toast.
           if (e?.name === 'AbortError' && audio.paused) {
+            lastLiveOutcome = { key, result: 'paused', at: Date.now() };
             recordStreamDiagnostic({
               at: new Date().toISOString(), title: ep.title, result: 'paused',
               hostsTried, attempts, errorName: 'AbortError',
@@ -2243,12 +2265,13 @@ function playLiveWithFallbacks(ep) {
           // not roll hosts for it. waitForPlayback already keeps
           // waiting in that case, so reaching here means the
           // element state changed under us — re-check once.
-          if (e?.name === 'AbortError' && !audio.paused && audio.readyState >= 3) {
+          if (e?.name === 'AbortError' && !audio.paused && audio.currentTime > 0.2) {
             return true;
           }
         }
       }
       if (isCurrent()) {
+        lastLiveOutcome = { key, result: 'failed', at: Date.now() };
         recordStreamDiagnostic({
           at: new Date().toISOString(), title: ep.title, result: 'failed',
           hostsTried, attempts, errorName: lastError?.name || 'Error',
@@ -3020,9 +3043,15 @@ function startStream(stream, urls) {
   setMediaSession();
   updatePlayerUi();
   render();
+  const attemptKey = episodeKey(current.ep);
   const attempt = playLiveWithFallbacks(current.ep);
   attempt.then(async (ok) => {
-    if (!ok && lastStreamDiagnostic?.result !== 'paused') {
+    // Toast on every failure except the user pausing this attempt
+    // or a newer attempt superseding it. (Previously gated on the
+    // last diagnostic, so a stale 'paused' record suppressed the
+    // toast and failures were silent.)
+    const outcome = lastLiveOutcome?.key === attemptKey ? lastLiveOutcome.result : '';
+    if (!ok && outcome !== 'paused' && outcome !== 'superseded') {
       toast('Live stream could not start. It may have ended, or the stream host is unreachable.', 6000);
     }
     setMediaSession();
@@ -3036,7 +3065,7 @@ function startStream(stream, urls) {
 async function playStream(stream) {
   const key = `stream:${stream.id}`;
   if (current && episodeKey(current.ep) === key) {
-    if (liveAttemptInFlight?.key === key && audio.paused) {
+    if (liveAttemptInFlight?.key === key) {
       await liveAttemptInFlight.promise;
     } else {
       togglePlay();

@@ -170,3 +170,79 @@ test('app wiring: coalesced live attempts, generation guard, 20s window', () => 
   // No Promise.race stall watch remains.
   assert.doesNotMatch(app, /Promise\.race\(\[\s*audio\.play\(\)/);
 });
+
+import { icecastDirectUrl, expandStreamCandidates } from '../util.js';
+
+test('Safari: SomaFM ice URLs get a fresh _ic2 to skip the 302 redirect', () => {
+  // Icecast-KH 302-redirects Safari to ?_ic2=<epoch-ms>; Safari's
+  // media stack stalls silent on that redirect (desktop Safari
+  // screenshot 2026-12-29: spinner, no audio). Verified live:
+  // ice6 groovesalad-128-mp3 without _ic2 -> 302, with fresh
+  // _ic2 -> 200 audio/mpeg.
+  assert.equal(
+    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3', 1234567890),
+    'https://ice6.somafm.com/groovesalad-128-mp3?_ic2=1234567890');
+  // Existing _ic2 kept; non-SomaFM and non-stream URLs untouched.
+  assert.equal(
+    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99', 123),
+    'https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99');
+  assert.equal(icecastDirectUrl('https://example.com/stream-128-mp3', 123),
+    'https://example.com/stream-128-mp3');
+  assert.equal(icecastDirectUrl('https://ice6.somafm.com/groovesalad.pls', 123),
+    'https://ice6.somafm.com/groovesalad.pls');
+});
+
+test('SomaFM 256k candidates expand to 128k first, 256k as fallback', () => {
+  assert.deepEqual(
+    expandStreamCandidates([
+      'https://ice6.somafm.com/groovesalad-256-mp3',
+      'https://ice2.somafm.com/groovesalad-256-mp3',
+    ]),
+    [
+      'https://ice6.somafm.com/groovesalad-128-mp3',
+      'https://ice2.somafm.com/groovesalad-128-mp3',
+      'https://ice6.somafm.com/groovesalad-256-mp3',
+      'https://ice2.somafm.com/groovesalad-256-mp3',
+    ]);
+  assert.deepEqual(
+    expandStreamCandidates(['https://example.com/live.mp3']),
+    ['https://example.com/live.mp3']);
+});
+
+test('canplay / readyState / resolved play() alone are not success', async () => {
+  // Safari false-positive: canplay fires, readyState 4, play()
+  // resolves, then the stream sits silent. Success requires the
+  // playing event or advancing currentTime.
+  const media = new MockMedia();
+  media.playImpl = () => Promise.resolve();
+  const waiting = waitForPlayback(media, 150, { maxMs: 1000 });
+  await delay(30);
+  media.readyState = 4;
+  media.dispatchEvent(new Event('canplay'));
+  await assert.rejects(waiting, (e) => e.name === 'StallTimeout');
+});
+
+test('advancing currentTime without playing event is success', async () => {
+  const media = new MockMedia();
+  const waiting = waitForPlayback(media, 2000, { maxMs: 5000 });
+  await delay(30);
+  media.currentTime = 0.5;
+  assert.equal(await waiting, true);
+});
+
+test('app wiring: Safari live fixes + toast outcome + coalesced taps', () => {
+  assert.match(app, /audio\.src = icecastDirectUrl\(url\)/);
+  assert.match(app, /audio\.preload = 'none'/);
+  assert.match(app, /expandStreamCandidates\(normalizeStreamUrls/);
+  // No explicit load() in the live attempt path.
+  const attempt = app.slice(app.indexOf('function attemptLiveUrl'), app.indexOf('let liveAttemptInFlight'));
+  assert.doesNotMatch(attempt, /audio\.load\(\)/);
+  // Toast gated on this attempt's outcome, not a stale diagnostic.
+  assert.match(app, /lastLiveOutcome\?\.key === attemptKey/);
+  assert.doesNotMatch(app, /lastStreamDiagnostic\?\.result !== 'paused'/);
+  // Connecting taps coalesce regardless of the paused flag.
+  assert.match(app, /liveAttemptInFlight\?\.key === episodeKey\(current\.ep\)\) \{/);
+  assert.doesNotMatch(app, /liveAttemptInFlight\?\.key === key && audio\.paused/);
+  // Gesture block stops host rollover immediately.
+  assert.match(app, /e\?\.name === 'NotAllowedError'\) break/);
+});

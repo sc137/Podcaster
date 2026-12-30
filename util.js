@@ -321,8 +321,11 @@ export function resumeDecision({ pausedMs = null, readyState = 0, networkState =
  * AbortError (user report 2026-12-29, Groove Salad, all four
  * SomaFM hosts). Instead:
  *
- * - Success is the 'playing' event, or 'canplay' / a resolved
- *   play() while not paused with data ready.
+ * - Success is the 'playing' event, or currentTime actually
+ *   advancing while not paused. 'canplay', readyState >= 3 and a
+ *   resolved play() are NOT success: Safari fires those for an
+ *   Icecast stream that then sits silent/paused, and the attempt
+ *   reported "playing" with no audio and no toast (2026-12-29).
  * - An AbortError rejection is not final while the element is
  *   not paused: it means a load()/src change interrupted play(),
  *   and playback may still start. It only fails the wait when
@@ -376,8 +379,9 @@ export function waitForPlayback(media, timeoutMs = 3000, { maxMs = null, isCurre
       settle(reject, err);
     };
     const succeed = () => settle(resolve, true);
+    const startTime = media.currentTime || 0;
     const onPlaying = () => succeed();
-    const onCanPlay = () => { noteProgress(); if (!media.paused) succeed(); };
+    const onCanPlay = () => noteProgress();
     const onProgress = () => noteProgress();
     const onError = () => {
       const code = media.error?.code;
@@ -401,7 +405,7 @@ export function waitForPlayback(media, timeoutMs = 3000, { maxMs = null, isCurre
         return;
       }
       noteProgress();
-      if (!media.paused && media.readyState >= 3) { succeed(); return; }
+      if (!media.paused && (media.currentTime || 0) > startTime + 0.2) { succeed(); return; }
       const now = Date.now();
       if (now - lastProgressAt >= timeoutMs || now - startedAt >= capMs) {
         fail('StallTimeout', 'Playback stalled with no progress.');
@@ -415,11 +419,10 @@ export function waitForPlayback(media, timeoutMs = 3000, { maxMs = null, isCurre
       return;
     }
     playPromise?.then(() => {
-      // Resolved play() with data ready is success; resolved but
-      // still connecting (slow Icecast) keeps waiting for the
-      // playing/canplay event or the no-progress deadline.
-      if (!media.paused && media.readyState >= 2) succeed();
-      else noteProgress();
+      // A resolved play() is not proof of audio (Safari resolves
+      // it for silent Icecast connections); keep waiting for the
+      // 'playing' event / advancing currentTime, or the deadline.
+      noteProgress();
     }, (e) => {
       if (e?.name === 'AbortError' && !media.paused) {
         // Interrupted by a load()/src change, not by the user:
@@ -1365,6 +1368,44 @@ export function playlistStreamUrls(entries) {
 /** Hostname for diagnostics, never the full (possibly tokened) URL. */
 export function streamHost(url) {
   try { return new URL(String(url || '')).hostname; } catch { return 'unknown host'; }
+}
+
+/**
+ * Icecast-KH (SomaFM's server) 302-redirects Safari user agents to
+ * the same URL plus ?_ic2=<epoch-ms> as a cache workaround, and
+ * Safari's media stack can stall on that redirect for a live
+ * stream (spinner, no audio, no error — user report 2026-12-29,
+ * desktop Safari). Pre-appending a fresh _ic2 makes the server
+ * answer 200 audio/mpeg directly (verified against ice6.somafm.com:
+ * no _ic2 -> 302, fresh _ic2 -> 200). Only SomaFM ice hosts are
+ * rewritten; other URLs pass through untouched.
+ */
+export function icecastDirectUrl(url, now = Date.now()) {
+  try {
+    const u = new URL(String(url || ''));
+    if (!/(^|\.)somafm\.com$/i.test(u.hostname)) return url;
+    if (!/-\d+-(mp3|aac)$/i.test(u.pathname)) return url;
+    if (!u.searchParams.has('_ic2')) u.searchParams.set('_ic2', String(now));
+    return u.toString();
+  } catch { return url; }
+}
+
+/**
+ * Candidate stream URLs in attempt order. SomaFM's channels.json
+ * "highest" MP3 playlist is 256 kbps; the standard 128 kbps mount
+ * (same hosts, -128-mp3) starts far more reliably in Safari and is
+ * what SomaFM's own direct-stream pages list, so 128k variants are
+ * tried first and the 256k originals remain as fallbacks.
+ */
+export function expandStreamCandidates(urls) {
+  const clean = normalizeStreamUrls(urls);
+  const lower = [];
+  for (const url of clean) {
+    if (/(^|\.)somafm\.com$/i.test(streamHost(url)) && /-256-mp3$/i.test(new URL(url).pathname)) {
+      lower.push(url.replace(/-256-mp3$/i, '-128-mp3'));
+    }
+  }
+  return normalizeStreamUrls([...lower, ...clean]);
 }
 
 /** One-line stream failure/success diagnostic for Advanced. */
