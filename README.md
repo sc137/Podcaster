@@ -666,6 +666,17 @@ after a check, it appears at the next check — or immediately if you
 tap **Check now** in the Library (manual checks are never throttled).
 See [How data flows](#how-data-flows).
 
+**How do I keep subscriptions in sync across devices?**
+Publish your OPML from one device and subscribe to it on the others.
+Settings → Advanced → Auto-save OPML can publish to a public GitHub
+Gist (instructions in that section; a local file works too). On each
+other device, Settings → Subscriptions → Import OPML from URL, paste
+the Gist's raw URL, and follow the list — **Check for new shows**
+then previews only shows you don't have yet. Private/member feeds are
+never included in anything published, so add those on each device
+directly. Note the Gist is public: anyone with the link can see which
+shows you follow.
+
 ## Good to know
 
 - Some feed hosts don't allow browsers to read their RSS directly. When
