@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.16.1';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -129,6 +129,13 @@ let ackedLatest = LS.get('ackedLatest', {}); // feedUrl -> episodeKey last seen 
 let dismissedLatest = normalizeDismissedLatest(LS.get('dismissedLatest', {})); // episodeKey -> dismissed-at ISO
 let lastCheckAt = LS.get('lastCheckAt', null);
 let feedCheckAt = LS.get('feedCheckAt', {}); // normalized feedUrl -> epoch ms of last latest check
+// Automatic latest-episode checks (app open, foreground, reconnect)
+// re-check a feed at most every 2 minutes. The lightweight
+// latest-only RSS scan makes this cheap; the previous 15-minute
+// window left just-published episodes invisible on open when the
+// app had checked shortly before publication. Manual checks and
+// single-feed checks always run immediately.
+const AUTO_CHECK_MIN_INTERVAL_MS = 2 * 60 * 1000;
 let volumeTrims = LS.get('volumeTrims', {}); // normalized feedUrl -> trim dB (-6..+6)
 settings.downloadRetention = normalizeDownloadRetention(settings.downloadRetention);
 settings.launchPreference = normalizeLaunchPreference(settings.launchPreference);
@@ -4520,11 +4527,9 @@ async function refreshLatest({ manual = false, onlyFeed = null } = {}) {
     ? subscriptions.filter((s) => s.feedUrl === onlyFeed)
     : [...subscriptions];
   if (!allTargets.length) return false;
-  // Automatic checks skip feeds checked in the last 15 minutes (the
-  // foreground/reconnect cadence); manual checks and single-feed
-  // checks (subscribe, show refresh) always run. This keeps an app
-  // relaunch or focus change from re-parsing the whole library.
-  const AUTO_CHECK_MIN_INTERVAL_MS = 15 * 60 * 1000;
+  // Automatic checks skip feeds checked in the last 2 minutes
+  // (AUTO_CHECK_MIN_INTERVAL_MS); manual checks and single-feed
+  // checks (subscribe, show refresh) always run.
   const targets = (manual || onlyFeed)
     ? allTargets
     : allTargets.filter((sub) => {
@@ -6820,11 +6825,14 @@ async function init() {
   if (settings.autoCheck && subscriptions.length) {
     refreshLatest().catch(() => {});
   }
-  // Foreground / reconnect checks, throttled to every 15 minutes.
+  // Foreground / reconnect checks, throttled to the same 2-minute
+  // cadence as the per-feed skip in refreshLatest. lastForegroundCheck
+  // starts at launch because the open check above just ran (or was
+  // itself skipped per-feed within the 2-minute window).
   let lastForegroundCheck = Date.now();
   const maybeCheck = () => {
     if (!settings.autoCheck || !subscriptions.length) return;
-    if (Date.now() - lastForegroundCheck < 15 * 60 * 1000) return;
+    if (Date.now() - lastForegroundCheck < AUTO_CHECK_MIN_INTERVAL_MS) return;
     lastForegroundCheck = Date.now();
     readSwInbox();
     refreshLatest().catch(() => {});
@@ -6833,6 +6841,8 @@ async function init() {
     if (document.visibilityState === 'visible') maybeCheck();
   });
   window.addEventListener('online', maybeCheck);
+  window.addEventListener('focus', maybeCheck);
+  window.addEventListener('pageshow', maybeCheck);
 
   if ('serviceWorker' in navigator) {
     try {

@@ -102,3 +102,20 @@ test('timeupdate player UI is throttled', () => {
   assert.match(app, /audio\.addEventListener\('progress', updatePlayerUiThrottled\)/);
   assert.match(app, /playerStaticSignature/);
 });
+
+test('automatic freshness cadence is 2 minutes on open and foreground', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /const AUTO_CHECK_MIN_INTERVAL_MS = 2 \* 60 \* 1000;/);
+  assert.doesNotMatch(app, /15 \* 60 \* 1000/);
+  // Per-feed skip uses the shared constant; manual/onlyFeed bypass it.
+  assert.match(app, /const targets = \(manual \|\| onlyFeed\)/);
+  assert.match(app, /Date\.now\(\) - checkedAt >= AUTO_CHECK_MIN_INTERVAL_MS/);
+  // Open check at launch.
+  assert.match(app, /if \(settings\.autoCheck && subscriptions\.length\) \{\n    refreshLatest\(\)\.catch\(\(\) => \{\}\);\n  \}/);
+  // Foreground/reconnect/focus/pageshow share the same throttle.
+  assert.match(app, /Date\.now\(\) - lastForegroundCheck < AUTO_CHECK_MIN_INTERVAL_MS/);
+  assert.match(app, /visibilityState === 'visible'\) maybeCheck\(\)/);
+  assert.match(app, /window\.addEventListener\('online', maybeCheck\)/);
+  assert.match(app, /window\.addEventListener\('focus', maybeCheck\)/);
+  assert.match(app, /window\.addEventListener\('pageshow', maybeCheck\)/);
+});
