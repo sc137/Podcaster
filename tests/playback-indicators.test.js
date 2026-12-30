@@ -15,8 +15,8 @@ test('isPlayingEpisode requires current match and running audio', () => {
 });
 
 test('play/pause/ended events sync page indicators in place', () => {
-  assert.match(app, /addEventListener\('play', \(\) => \{ setMediaSession\(\); updatePlayerUi\(\); syncPlaybackIndicators\(\); \}\)/);
-  assert.match(app, /addEventListener\('pause', \(\) => \{ saveCurrentProgress\(\); setMediaSession\(\); updatePlayerUi\(\); syncPlaybackIndicators\(\); \}\)/);
+  assert.match(app, /addEventListener\('play', \(\) => \{ pausedAt = null; setMediaSession\(\); updatePlayerUi\(\); syncPlaybackIndicators\(\); \}\)/);
+  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(!audio\.ended\) pausedAt = Date\.now\(\); saveCurrentProgress\(\); setMediaSession\(\); updatePlayerUi\(\); syncPlaybackIndicators\(\); \}\)/);
   assert.match(app, /addEventListener\('ended', async \(\) => \{\s+syncPlaybackIndicators\(\);/);
   // In-place sync: no full render (scroll/focus/notes position preserved).
   const sync = app.match(/function syncPlaybackIndicators\(\) \{([\s\S]*?)\n\}/)[1];

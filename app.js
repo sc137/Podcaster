@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, mediaSessionPlaybackState, absoluteArtworkUrl, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.3';
+const APP_VERSION = '1.13.4';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1371,6 +1371,10 @@ async function setShowDownloadRetention(feedUrl, value) {
 
 // ----------------------------------------------------------------- player
 let current = null; // {ep, show}
+let pausedAt = null; // ms epoch when playback last paused (resume decision)
+let resumeBusy = false; // a resume/recovery attempt is in flight
+let lastResumeDiagnostic = LS.get('lastResumeDiagnostic', null);
+let lastMediaSessionPlayAt = LS.get('lastMediaSessionPlayAt', null);
 let currentObjectUrl = null;
 let sleepTimerId = null;
 let sleepAtEpisodeEnd = false;
@@ -1983,11 +1987,24 @@ function setMediaSession() {
       title: current.ep.title,
       artist: current.show?.title || '',
       album: current.show?.author || '',
-      artwork: [{ src: art, sizes: '512x512' }],
+      // Multiple declared sizes (incl. 512) so iOS lock screen /
+      // Control Center / car displays find a size they accept.
+      artwork: [
+        { src: art, sizes: '96x96' },
+        { src: art, sizes: '192x192' },
+        { src: art, sizes: '512x512' },
+      ],
     });
   } catch { /* MediaMetadata unsupported: handlers still register */ }
   const handlers = {
-    play: () => { resumePlayback(); },
+    play: () => {
+      // Record invocation itself: if Control Center resume fails
+      // and this timestamp did not move, iOS dropped the session
+      // and the handler never ran (see About diagnostics).
+      lastMediaSessionPlayAt = new Date().toISOString();
+      LS.set('lastMediaSessionPlayAt', lastMediaSessionPlayAt);
+      resumePlayback('media-session');
+    },
     pause: () => audio.pause(),
     // Stop = pause and keep the session loaded, so a following car /
     // headset play resumes this episode instead of another app.
@@ -2056,7 +2073,10 @@ async function restoreNowPlaying() {
   };
   audio.addEventListener('loadedmetadata', onMeta);
   // Loaded and paused, session asserted — no autoplay. If the user
-  // then gets in the car, the play command lands here.
+  // then gets in the car, the play command lands here. Count it as
+  // long-paused: the stream connection is certainly stale, so the
+  // first resume reloads the source instead of plain play().
+  pausedAt = Date.now() - 6000;
   setMediaSession();
   updatePlayerUi();
 }
@@ -2065,11 +2085,15 @@ async function restoreNowPlaying() {
 // iOS may leave the element with a dead network stream or revoked
 // blob URL, where play() either rejects or pends forever with
 // readyState stuck low. Bound the wait so resume can reload.
-function playWithStallWatch(timeoutMs = 10000) {
+function playWithStallWatch(timeoutMs = 3000) {
   return Promise.race([
     audio.play(),
     new Promise((_, reject) => setTimeout(() => {
-      if (audio.paused) reject(new Error('Playback stalled.'));
+      if (audio.paused) {
+        const err = new Error('Playback stalled.');
+        err.name = 'StallTimeout';
+        reject(err);
+      }
     }, timeoutMs)),
   ]).then(() => {
     if (audio.paused) throw new Error('Playback did not start.');
@@ -2095,54 +2119,141 @@ async function reloadCurrentSource(pos) {
   audio.playbackRate = current.ep.live ? 1 : (settings.speed || 1);
   applyVolume();
   if (!current.ep.live && pos > 0) {
-    await new Promise((resolve) => {
-      const done = () => { clearTimeout(timer); resolve(); };
-      const timer = setTimeout(done, 10000);
-      audio.addEventListener('loadedmetadata', () => {
-        if (!audio.duration || pos < audio.duration - 5) audio.currentTime = pos;
-        done();
-      }, { once: true });
-    });
+    // Seek immediately, before metadata: the spec queues the seek and
+    // iOS turns it into a range request on the fresh connection.
+    // Waiting for loadedmetadata before play() pushed the play call
+    // outside the tap's user-gesture window, and iOS refused it.
+    try { audio.currentTime = pos; } catch { /* corrected below */ }
+    // Safety net: if the queued seek was dropped (some streams reset
+    // to 0 when metadata lands), re-seek once metadata arrives.
+    audio.addEventListener('loadedmetadata', () => {
+      if (Math.abs(audio.currentTime - pos) > 5
+        && (!audio.duration || pos < audio.duration - 5)) {
+        try { audio.currentTime = pos; } catch { /* leave as-is */ }
+      }
+    }, { once: true });
   }
 }
 
 let resumeInFlight = null;
+
+// Busy state on every resume surface (mini-player, sheet, episode
+// Resume / row badges for the loaded episode) so the tap visibly
+// registers while recovery runs — a silent no-op read as "broken".
+function setResumeBusy(busy) {
+  resumeBusy = busy;
+  for (const btn of [$('#miniPlay'), $('#playBtn')]) {
+    if (!btn) continue;
+    btn.classList.toggle('is-busy', busy);
+    btn.setAttribute('aria-busy', String(busy));
+    btn.setAttribute('aria-label', busy ? 'Resuming playback' : 'Play or pause');
+  }
+  playButtonsPainted = null; // force repaint with/without spinner
+  paintPlayButtons(!audio.paused && !audio.ended);
+  syncPlaybackIndicators();
+}
+
+function recordResumeDiagnostic(diag) {
+  lastResumeDiagnostic = diag;
+  LS.set('lastResumeDiagnostic', diag);
+}
+
 /**
- * Resume the loaded episode from mini-player, lock screen, Control
- * Center or car. First try plain play() (live rejoins at the edge);
- * on rejection/stall reload the source once — fresh blob URL for
- * downloads, fresh stream otherwise — seek back to the saved
- * position and retry. Toast only if the retry also fails.
+ * Resume the loaded episode from mini-player, sheet, episode page,
+ * lock screen, Control Center or car — one shared path.
+ *
+ * iOS drops a paused web-audio stream within seconds, so a resume
+ * after more than ~5s (or with little buffered / no source) skips
+ * plain play() and reloads the source first, seeks to the saved
+ * position and plays. A synchronous prime play() inside the tap
+ * keeps iOS's user-gesture allowance for the reload's play() call.
+ * Plain attempts get 3s before reload-retry; every attempt records
+ * a diagnostic shown in Settings → About.
  */
-function resumePlayback() {
+function resumePlayback(source = 'app') {
   if (!current) return Promise.resolve(false);
   if (resumeInFlight) return resumeInFlight;
+  const startedAt = Date.now();
+  const pausedMs = pausedAt ? startedAt - pausedAt : null;
+  const decision = current.ep.live
+    ? { strategy: 'reload', reason: 'live stream rejoins at the edge' }
+    : resumeDecision({
+      pausedMs,
+      readyState: audio.readyState,
+      networkState: audio.networkState,
+      ended: audio.ended,
+    });
+  const diag = {
+    at: new Date(startedAt).toISOString(),
+    source,
+    strategy: decision.strategy,
+    reason: decision.reason,
+    pausedMs,
+    readyStateBefore: audio.readyState,
+    networkStateBefore: audio.networkState,
+    readyStateAfter: null,
+    networkStateAfter: null,
+    result: 'pending',
+    errorName: '',
+  };
+  // Prime synchronously, inside the tap, before any await: this is
+  // what keeps iOS willing to honor the reload path's play() call.
+  // On the plain path this prime IS the play attempt.
+  let prime = null;
+  if (decision.strategy === 'reload' && !current.ep.live && !audio.ended) {
+    prime = audio.play();
+    prime?.catch(() => { /* reload path supersedes it */ });
+  }
+  setResumeBusy(true);
   resumeInFlight = (async () => {
     applyVolume(); // pick up any trim change made while paused
     const key = episodeKey(current.ep);
     const pos = current.ep.live
       ? 0
-      : (audio.currentTime > 0 ? audio.currentTime : (progress[key]?.pos || 0));
+      : (audio.ended ? 0
+        : (audio.currentTime > 0 ? audio.currentTime : (progress[key]?.pos || 0)));
+    let lastError = null;
     try {
-      if (current.ep.live) {
-        await attachAudioSource(current.ep);
-      } else if (audio.ended) {
-        audio.currentTime = 0;
-      }
-      await playWithStallWatch();
-      return true;
-    } catch {
-      try {
+      if (decision.strategy === 'reload') {
         await reloadCurrentSource(pos);
         await playWithStallWatch();
-        return true;
-      } catch {
-        toast(current.ep.live
-          ? 'Live stream could not restart. It may have ended, or the stream host is unreachable.'
-          : 'Playback could not resume. Check your connection and try again.', 6000);
-        return false;
+      } else {
+        try {
+          if (audio.ended) audio.currentTime = 0;
+          await playWithStallWatch();
+        } catch (e) {
+          lastError = e;
+          diag.strategy = 'plain→reload';
+          await reloadCurrentSource(pos);
+          await playWithStallWatch();
+        }
       }
+      diag.result = 'resumed';
+      return true;
+    } catch (e) {
+      lastError = e;
+      diag.result = 'failed';
+      diag.errorName = e?.name || 'Error';
+      const reason = diag.errorName === 'NotAllowedError'
+        ? 'the browser blocked playback without a tap — tap play in the app'
+        : diag.errorName === 'NotSupportedError'
+          ? 'the audio source could not be loaded'
+          : diag.errorName === 'StallTimeout'
+            ? 'the stream did not respond'
+            : 'check your connection and try again';
+      toast(current.ep.live
+        ? 'Live stream could not restart. It may have ended, or the stream host is unreachable.'
+        : `Playback could not resume (${diag.errorName}): ${reason}.`, 6000);
+      return false;
     } finally {
+      diag.readyStateAfter = audio.readyState;
+      diag.networkStateAfter = audio.networkState;
+      diag.durationMs = Date.now() - startedAt;
+      if (diag.result === 'resumed' && lastError) {
+        diag.errorName = lastError?.name || '';
+      }
+      recordResumeDiagnostic(diag);
+      setResumeBusy(false);
       setMediaSession();
       updatePlayerUi();
       syncPlaybackIndicators();
@@ -2195,7 +2306,10 @@ function syncPlaybackIndicators() {
     const playing = episodeIsPlaying(btn.dataset.playStateKey);
     const isCurrent = Boolean(current)
       && episodeKey(current.ep) === btn.dataset.playStateKey;
-    const text = playing
+    const busy = resumeBusy && isCurrent && !playing;
+    btn.classList.toggle('is-busy', busy);
+    btn.setAttribute('aria-busy', String(busy));
+    const text = busy ? 'Resuming…' : playing
       ? btn.dataset.pauseLabel
       : (isCurrent && btn.dataset.currentLabel ? btn.dataset.currentLabel : btn.dataset.playLabel);
     if (text && btn.textContent !== text) btn.textContent = text;
@@ -2237,8 +2351,8 @@ audio.addEventListener('timeupdate', () => {
     } catch { /* not supported everywhere */ }
   }
 });
-audio.addEventListener('play', () => { setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
-audio.addEventListener('pause', () => { saveCurrentProgress(); setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
+audio.addEventListener('play', () => { pausedAt = null; setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
+audio.addEventListener('pause', () => { if (!audio.ended) pausedAt = Date.now(); saveCurrentProgress(); setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
 audio.addEventListener('loadedmetadata', updatePlayerUi);
 audio.addEventListener('progress', updatePlayerUiThrottled);
 audio.addEventListener('error', () => {
@@ -2298,11 +2412,13 @@ function skipLabels() {
 // iOS, so play/pause/prev/next are drawn, not typed.
 const PLAY_ICON = '<svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
 const PAUSE_ICON = '<svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>';
+const BUSY_ICON = '<svg class="play-icon busy-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="42" stroke-dashoffset="14" stroke-linecap="round"/></svg>';
 let playButtonsPainted = null;
 function paintPlayButtons(playing) {
-  if (playButtonsPainted === playing) return;
-  playButtonsPainted = playing;
-  const icon = playing ? PAUSE_ICON : PLAY_ICON;
+  const state = resumeBusy ? 'busy' : playing;
+  if (playButtonsPainted === state) return;
+  playButtonsPainted = state;
+  const icon = resumeBusy ? BUSY_ICON : (playing ? PAUSE_ICON : PLAY_ICON);
   $('#miniPlay').innerHTML = icon;
   $('#playBtn').innerHTML = icon;
 }
@@ -4547,6 +4663,7 @@ function settingsView() {
 
     <h2>About</h2>
     <p class="muted"><strong>Podcaster — version ${APP_VERSION}</strong></p>
+    <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}</p>
     <p class="muted">Made by <a href="https://cantus.us/projects" target="_blank" rel="noopener noreferrer">Sable Cantus</a></p>
     ${featuredSub
       ? `<div class="actions">
@@ -5195,6 +5312,9 @@ async function handleAction(action, el) {
       cancelAllRetentionDeletes();
       audio.pause();
       current = null;
+      pausedAt = null;
+      lastResumeDiagnostic = null;
+      lastMediaSessionPlayAt = null;
       if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
       audio.removeAttribute('src');
       if ('mediaSession' in navigator) {

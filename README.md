@@ -102,6 +102,10 @@ everyone.
   Podcaster was force-quit, open Podcaster once before driving so it
   is the session that resumes. Nothing can stop another app from
   autoplaying when Bluetooth connects; that is iOS/car behavior.
+  Resuming after more than a few seconds paused reloads the stream
+  at your position automatically (iOS drops paused web-audio
+  streams); Settings → About shows the last resume attempt's result
+  for troubleshooting.
 - **Episode pages** — show notes read directly from the show's RSS feed,
   with timestamps as tappable links that jump the player to that moment.
   Chapters, transcripts, soundbites, and people appear when the feed

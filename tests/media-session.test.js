@@ -26,15 +26,15 @@ test('handlers include play/pause/stop/seek/track and play uses recovery', () =>
   for (const action of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack']) {
     assert.match(app, new RegExp(`${action}:`), `missing ${action} handler`);
   }
-  assert.match(app, /play: \(\) => \{ resumePlayback\(\); \}/);
+  assert.match(app, /resumePlayback\('media-session'\)/);
   // Stop keeps the session: pause only, never metadata = null outside erase.
   assert.match(app, /stop: \(\) => audio\.pause\(\)/);
   assert.equal((app.match(/mediaSession\.metadata = null/g) || []).length, 1);
 });
 
 test('session re-asserted on pause/background/foreground/pageshow', () => {
-  assert.match(app, /addEventListener\('pause', \(\) => \{ saveCurrentProgress\(\); setMediaSession\(\);/);
-  assert.match(app, /addEventListener\('play', \(\) => \{ setMediaSession\(\);/);
+  assert.match(app, /addEventListener\('pause', \(\) => \{ if \(!audio\.ended\) pausedAt = Date\.now\(\); saveCurrentProgress\(\); setMediaSession\(\);/);
+  assert.match(app, /addEventListener\('play', \(\) => \{ pausedAt = null; setMediaSession\(\);/);
   assert.match(app, /visibilitychange', \(\) => \{\n  if \(document\.hidden\) saveCurrentProgress\(\);[\s\S]*?setMediaSession\(\);\n\}\);/);
   assert.match(app, /addEventListener\('pageshow', \(\) => setMediaSession\(\)\)/);
   assert.match(app, /addEventListener\('pagehide', \(\) => \{ saveCurrentProgress\(\); setMediaSession\(\); \}\)/);
@@ -53,7 +53,9 @@ test('loaded episode persisted and restored paused on launch, no autoplay', () =
 
 test('resume recovers once: rejection/stall reloads source at position', () => {
   assert.match(app, /function playWithStallWatch/);
-  assert.match(app, /await playWithStallWatch\(\);\n      return true;\n    \} catch \{\n      try \{\n        await reloadCurrentSource\(pos\);/);
+  // Plain path reload-retries on rejection/stall; long-paused path
+  // reloads first (see tests/resume.test.js).
+  assert.match(app, /diag\.strategy = 'plain→reload';\n          await reloadCurrentSource\(pos\);\n          await playWithStallWatch\(\);/);
   const reload = app.match(/async function reloadCurrentSource\(pos\) \{([\s\S]*?)\n\}/)[1];
   // Fresh blob URL for downloads (old one may be revoked/dead).
   assert.match(reload, /currentObjectUrl = URL\.createObjectURL\(downloaded\.blob\)/);

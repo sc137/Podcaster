@@ -701,3 +701,12 @@ body.live-playing .mini-progress > span { background: var(--accent); }
 .opml-preview-row .opml-preview-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .opml-preview-row .muted { display: block; overflow-wrap: anywhere; }
 .followed-opml { border-top: 1px solid var(--border); padding: 10px 0; overflow-wrap: anywhere; }
+
+/* Resume/recovery busy state (Modern Web Guidance spinner pattern:
+   visible activity + aria-busy, reduced-motion respected). */
+.playbtn.is-busy, [data-play-state-key].is-busy { opacity: 0.75; }
+.busy-icon { animation: busy-spin 0.9s linear infinite; }
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .busy-icon { animation: none; }
+}

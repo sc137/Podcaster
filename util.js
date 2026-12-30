@@ -257,6 +257,50 @@ export function absoluteArtworkUrl(url, base) {
   }
 }
 
+/**
+ * Decide how a resume attempt should start. iOS drops the network
+ * stream of a paused web-audio element within seconds; a plain
+ * play() then pends or rejects, and by the time a slow stall-watch
+ * fires, the reload+play happens outside the tap's user-gesture
+ * window and iOS refuses it. So: paused more than 5s, not enough
+ * data buffered (readyState < HAVE_FUTURE_DATA), or no source
+ * loaded (networkState EMPTY/NO_SOURCE) -> reload the source first,
+ * seek, then play. A quick pause with data buffered resumes plain.
+ */
+export function resumeDecision({ pausedMs = null, readyState = 0, networkState = 0, ended = false } = {}) {
+  if (networkState === 0 || networkState === 3) {
+    return { strategy: 'reload', reason: `no source loaded (networkState ${networkState})` };
+  }
+  if (readyState < 3) {
+    return { strategy: 'reload', reason: `not enough data buffered (readyState ${readyState})` };
+  }
+  if (!ended && Number.isFinite(pausedMs) && pausedMs > 5000) {
+    return { strategy: 'reload', reason: `paused ${Math.round(pausedMs / 1000)}s` };
+  }
+  return { strategy: 'plain', reason: 'recent pause, data buffered' };
+}
+
+/** One-line resume diagnostic for Settings → About (screenshot-able). */
+export function formatResumeDiagnostic(diag) {
+  if (!diag) return 'Last resume: none recorded yet.';
+  const when = diag.at ? new Date(diag.at).toLocaleString() : 'unknown time';
+  const err = diag.errorName ? `, error ${diag.errorName}` : '';
+  return `Last resume: ${diag.result || 'unknown'} at ${when} `
+    + `via ${diag.source || 'app'} `
+    + `(${diag.strategy || 'unknown'}: ${diag.reason || 'no reason'}; `
+    + `readyState ${diag.readyStateBefore}→${diag.readyStateAfter}, `
+    + `networkState ${diag.networkStateBefore}→${diag.networkStateAfter}${err}).`;
+}
+
+/** Whether iOS ever delivered a Control Center / lock screen / car
+ * play command to the app. 'never' + a failed Control Center resume
+ * means iOS dropped the media session before the tap, so the
+ * handler never ran — distinct from a handler that ran and failed. */
+export function formatMediaSessionPlay(iso) {
+  if (!iso) return 'Last media-session play: never (no Control Center / lock screen / car play command has reached the app).';
+  return `Last media-session play: ${new Date(iso).toLocaleString()}.`;
+}
+
 export function clamp(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }

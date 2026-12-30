@@ -192,7 +192,10 @@ setTimeout(function () {
 <p id="dismissStatus" class="sr-only" role="status"></p>
 <input id="opmlFile" type="file" accept=".opml,.xml,text/x-opml,application/xml,text/xml" class="hidden">
 <input id="backupFile" type="file" accept=".json,application/json" class="hidden">
-<audio id="audio" preload="metadata"></audio>
+<!-- Audio element stays in the DOM: iOS drops the media session
+       for detached elements. preload=auto keeps data buffered so a
+       resume after a short pause has something to play. -->
+<audio id="audio" preload="auto" playsinline></audio>
 
 <script type="module" src="app.js"></script>
 </body>
