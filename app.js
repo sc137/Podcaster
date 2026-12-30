@@ -41,7 +41,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.7';
+const APP_VERSION = '1.13.8';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -4221,10 +4221,15 @@ function autoSaveOpmlHtml() {
   const previewTitles = publicSubs.slice(0, 10).map((s) => s.title).join(', ');
   const gistUrls = autoSaveOpml.gist.gistId
     ? githubGistUrls(autoSaveOpml.gist.gistId, autoSaveOpml.gist.owner) : null;
+  const autoSaveOn = autoSaveOpml.local.enabled || autoSaveOpml.gist.enabled;
   return `
-    <h3>Auto-save OPML</h3>
-    <p class="muted small">Keep an OPML file of your subscriptions up to date
-      automatically when subscriptions change. Only public feeds are written —
+    <section class="advanced-card" aria-labelledby="advancedAutosaveHeading">
+    <div class="advanced-card-head">
+      <h3 id="advancedAutosaveHeading">Auto-save OPML</h3>
+      <span class="status-chip ${autoSaveOn ? 'is-on' : ''}">${autoSaveOn ? 'On' : 'Off'}</span>
+    </div>
+    <p class="advanced-purpose">Keeps a public OPML file of your subscriptions updated automatically.</p>
+    <p class="muted small">Only public feeds are written —
       <strong>${publicSubs.length} public show${publicSubs.length === 1 ? '' : 's'}</strong>
       included, <strong>${privateCount} private/member feed${privateCount === 1 ? '' : 's'} excluded</strong>
       automatically, so token addresses never leave this device. Nothing is
@@ -4304,7 +4309,8 @@ function autoSaveOpmlHtml() {
     <div class="actions">
       <button class="btn primary" type="button" data-action="save-autosave-opml">Save auto-save settings</button>
       <button class="btn" type="button" data-action="publish-opml-now">Save now</button>
-    </div>`;
+    </div>
+    </section>`;
 }
 
 function downloadTextFile(filename, text, type = 'text/plain') {
@@ -4654,16 +4660,20 @@ function settingsView() {
     <details class="trim-disclosure settings-disclosure" data-disclosure-key="advanced">
       <summary>Advanced settings · <span class="muted">API key ${piConfigured() ? 'configured' : 'not set'} · proxy ${proxyConfigured() ? 'configured' : 'not set'} · auto-save OPML ${(autoSaveOpml.local.enabled || autoSaveOpml.gist.enabled) ? 'on' : 'off'}</span></summary>
       <p class="muted small">Optional power-user settings and diagnostics. Most people never need anything in here.</p>
-      <p class="muted small"><strong>Optional: your own Podcast Index API key.</strong>
-        Search, trending, and episode lists already work with no key, via
+      <section class="advanced-card" aria-labelledby="advancedPiHeading">
+      <div class="advanced-card-head">
+        <h3 id="advancedPiHeading">Podcast Index API key</h3>
+        <span class="status-chip ${piConfigured() ? 'is-on' : ''}">${piConfigured() ? 'Set' : 'Not set'}</span>
+      </div>
+      <p class="advanced-purpose">Backup search and episode source if Podcast Robot is unavailable.</p>
+      <p class="muted small">Search, trending, and episode lists already work with no key, via
         Podcast Robot. A personal key is only a backup: if Podcast Robot is
         unavailable, the app falls back to your key, then to the Apple
         Podcasts directory. Free key and secret from
         <a href="https://api.podcastindex.org/" target="_blank" rel="noopener noreferrer">api.podcastindex.org</a>
         (create an account; the key and secret are two different values).
         They are stored only on this device (local storage), are sent only
-        to Podcast Index, and are excluded from JSON backups.
-        Status: ${piConfigured() ? 'configured' : 'not configured (not needed)'}.</p>
+        to Podcast Index, and are excluded from JSON backups.</p>
       <div class="field">
         <label for="piApiKeyInput">Podcast Index API key</label>
         <input type="password" id="piApiKeyInput" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(settings.piApiKey || '')}">
@@ -4676,9 +4686,14 @@ function settingsView() {
         <button class="btn primary" data-action="save-pi">Save Podcast Index key</button>
         <button class="btn" data-action="clear-pi">Clear</button>
       </div>
-      <hr>
-      <p class="muted small"><strong>Optional: your own feed proxy.</strong>
-        Some feed hosts — especially private/member feeds — don't
+      </section>
+      <section class="advanced-card" aria-labelledby="advancedProxyHeading">
+      <div class="advanced-card-head">
+        <h3 id="advancedProxyHeading">Feed proxy</h3>
+        <span class="status-chip ${proxyConfigured() ? 'is-on' : ''}">${proxyConfigured() ? 'Set' : 'Not set'}</span>
+      </div>
+      <p class="advanced-purpose">Reads private/member and other browser-blocked feeds through your own proxy.</p>
+      <p class="muted small">Some feed hosts — especially private/member feeds — don't
         allow browsers to read their feeds directly (a browser
         restriction called CORS). Your own proxy fetches those feeds
         for you. If you run one (for example a free Cloudflare
@@ -4693,7 +4708,7 @@ function settingsView() {
         Podcast Robot, Podcast Index, or Apple Podcasts. Treat this
         template as a credential if it contains a secret: it is stored
         only on this device, masked below, and excluded from JSON
-        backups. Status: ${proxyConfigured() ? 'configured' : 'not configured (not needed for most shows)'}.</p>
+        backups.</p>
       <div class="field">
         <label for="feedProxyUrlInput">Feed proxy URL (optional)</label>
         <div class="searchbar">
@@ -4709,11 +4724,16 @@ function settingsView() {
         <button class="btn" data-action="test-proxy">Test feed proxy</button>
         <button class="btn" data-action="clear-proxy">Clear</button>
       </div>
-      <hr>
+      </section>
       ${autoSaveOpmlHtml()}
-      <hr>
-      <h3>Diagnostics</h3>
+      <section class="advanced-card" aria-labelledby="advancedDiagnosticsHeading">
+      <div class="advanced-card-head">
+        <h3 id="advancedDiagnosticsHeading">Diagnostics</h3>
+        <span class="status-chip ${lastResumeDiagnostic ? 'is-on' : ''}">${lastResumeDiagnostic ? 'Recorded' : 'No data'}</span>
+      </div>
+      <p class="advanced-purpose">Last resume and media-session details for troubleshooting playback.</p>
       <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}</p>
+      </section>
     </details>
 
     <h2>About</h2>

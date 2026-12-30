@@ -43,7 +43,7 @@ test('single Advanced disclosure holds key, proxy, auto-save, diagnostics', () =
     'auto-save not in Your Data');
 
   // Diagnostics inside Advanced only.
-  assert.ok(advanced.includes('<h3>Diagnostics</h3>'));
+  assert.ok(advanced.includes('id="advancedDiagnosticsHeading">Diagnostics</h3>'));
   assert.ok(advanced.includes('formatResumeDiagnostic(lastResumeDiagnostic)'));
   assert.ok(advanced.includes('formatMediaSessionPlay(lastMediaSessionPlayAt)'));
   const aboutSection = settings.slice(about);
@@ -82,4 +82,42 @@ test('section order and copy pointers match the consolidated layout', () => {
   assert.doesNotMatch(readme, /Your Data → \*\*Auto-save OPML\*\*/);
   assert.match(readme, /Settings → Advanced → \*\*Auto-save OPML\*\*/);
   assert.match(readme, /Settings → Advanced → Auto-save OPML →/);
+});
+
+test('Advanced subsections are outlined cards with heading, purpose, status chip', () => {
+  const app = read('app.js');
+  const css = read('styles.css');
+  // Four cards: Podcast Index, feed proxy, auto-save OPML, diagnostics.
+  assert.equal(app.match(/class="advanced-card"/g).length, 4);
+  for (const heading of [
+    'id="advancedPiHeading">Podcast Index API key</h3>',
+    'id="advancedProxyHeading">Feed proxy</h3>',
+    'id="advancedAutosaveHeading">Auto-save OPML</h3>',
+    'id="advancedDiagnosticsHeading">Diagnostics</h3>',
+  ]) assert.ok(app.includes(heading), heading);
+  // One-line purpose under each heading.
+  assert.equal(app.match(/class="advanced-purpose"/g).length, 4);
+  assert.match(app, /Backup search and episode source/);
+  assert.match(app, /browser-blocked feeds through your own proxy/);
+  assert.match(app, /public OPML file of your subscriptions/);
+  assert.match(app, /troubleshooting playback/);
+  // Status chips reflect live state.
+  assert.match(app, /piConfigured\(\) \? 'Set' : 'Not set'/);
+  assert.match(app, /proxyConfigured\(\) \? 'Set' : 'Not set'/);
+  assert.match(app, /autoSaveOn \? 'On' : 'Off'/);
+  assert.match(app, /lastResumeDiagnostic \? 'Recorded' : 'No data'/);
+  assert.equal(app.match(/class="status-chip/g).length, 4);
+  // Card styling: consistent outline, radius, padding; chip + head.
+  assert.match(css, /\.advanced-card \{[^}]*border: 1\.5px solid/);
+  assert.match(css, /\.advanced-card \{[^}]*border-radius: var\(--radius\)/);
+  assert.match(css, /\.advanced-card \{[^}]*padding: 16px/);
+  assert.match(css, /\.advanced-card-head h3/);
+  assert.match(css, /\.status-chip\.is-on/);
+  assert.match(css, /\.advanced-purpose/);
+  // No bare <hr> separators left between Advanced subsections.
+  const settings = app.slice(app.indexOf('function settingsView()'));
+  const advanced = settings.slice(
+    settings.indexOf('data-disclosure-key="advanced"'),
+    settings.indexOf('<h2>About</h2>'));
+  assert.doesNotMatch(advanced, /<hr>/);
 });
