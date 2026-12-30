@@ -37,13 +37,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS, parseCategoryHash, categoryHash, CATEGORY_PAGE_SIZE } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, episodeIdentityKeys, episodesMatch, mediaSessionPlaybackState, absoluteArtworkUrl, resumeDecision, formatResumeDiagnostic, formatMediaSessionPlay, waitForPlayback, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced, parsePls, parseM3u, classifyStreamUrl, mapSomaChannels, somaSearchMatches, normalizeStreams, mergeStreams, manualStreamId, normalizeStreamUrls, playlistStreamUrls, streamHost, formatStreamDiagnostic, icecastDirectUrl, expandStreamCandidates, normalizeAudioSessionLog, formatAudioSessionDiagnostic, normalizeLaunchPreference, parseResumeHash, normalizeExecutionGapLog, formatExecutionDiagnostic, EXECUTION_GAP_THRESHOLD_MS, parseCategoryHash, categoryHash, CATEGORY_PAGE_SIZE, topicSearchQuery } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.2';
+const APP_VERSION = '1.16.3';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -107,6 +107,10 @@ let settings = Object.assign({
   // Car/headset next/previous-track buttons skip within the episode
   // instead of changing episode (AVRCP head units send track buttons).
   carSkip: true,
+  // Opt-in: send topics + followed shows to Podcast Robot as ranking
+  // hints. Default off — neither leaves the device as prefs (topic
+  // rows still search by their own topic, which is the row itself).
+  shareFollows: false,
   // Download retention: 'off' | 'after-finishing' | 'keep-latest'.
   // Per-show overrides live in showDownloadRetention (Show Settings).
   downloadRetention: 'off',
@@ -438,15 +442,18 @@ function setRefreshState(kind, status, { feedUrl, announce = '', restoreFocus = 
 // ------------------------------------------------------------- API layer
 function prefs() {
   return {
-    topics: settings.topics,
+    topics: settings.shareFollows ? settings.topics : [],
     // Feed IDs must be strings: Robot returns an empty response for
     // every tool when follows contains numbers (verified 2026-12-24 —
     // this silently killed Live now, which has no fallback source).
     // Private/member feed URLs are credentials: never send them to
-    // Robot as ranking hints. Public feed URLs and feed IDs are fine.
-    follows: subscriptions
+    // Robot as ranking hints. Public follows are opt-in only
+    // (Settings -> Discover, default off): a subscription list next
+    // to an IP is personal data, so it stays on device unless the
+    // user explicitly enables sharing it for ranking.
+    follows: settings.shareFollows ? subscriptions
       .map((s) => s.feedId || (isPrivateFeedUrl(s.feedUrl) ? null : s.feedUrl))
-      .filter(Boolean).map(String),
+      .filter(Boolean).map(String) : [],
   };
 }
 
@@ -3152,11 +3159,11 @@ async function loadSomaChannels() {
     somaState.channels = mapSomaChannels(await res.json());
     somaState.error = '';
     registerStreams(somaState.channels);
-    // Pre-resolve every channel's .pls now, in the background, so a
-    // later play tap can set src + play() synchronously. Resolving
-    // inside the tap lost iOS's user-gesture allowance across the
-    // playlist fetch and playback never started (2026-12-29).
-    prefetchStreamUrls(somaState.channels);
+    // Do NOT pre-resolve every channel's .pls here: that fired ~51
+    // playlist fetches on every Discover load for channels nobody
+    // tapped. A channel's playlist resolves on intent instead —
+    // pointerdown/focus on its card (see the intent listeners), the
+    // SomaFM category page, subscribe, or the play tap itself.
   } catch (e) {
     somaState.error = e.message || 'SomaFM channels unavailable right now.';
     somaState.channels = [];
@@ -3707,7 +3714,7 @@ async function loadCategory(kind, topic) {
   categoryState.set(key, { shows: null, note: '', error: '', loading: true });
   try {
     if (kind === 'topic') {
-      const { shows, note } = await searchShows(topic, CATEGORY_PAGE_SIZE);
+      const { shows, note } = await searchShows(topicSearchQuery(topic), CATEGORY_PAGE_SIZE);
       registerShows(shows);
       categoryState.set(key, { shows, note, error: '', loading: false });
     } else if (kind === 'trending') {
@@ -3719,6 +3726,7 @@ async function loadCategory(kind, topic) {
       categoryState.set(key, { shows: discoverState.live || [], note: '', error: discoverState.liveError || '', loading: false });
     } else {
       const channels = await loadSomaChannels();
+      prefetchStreamUrls(channels || []);
       categoryState.set(key, { shows: channels || [], note: '', error: somaState.error || '', loading: false });
     }
   } catch (e) {
@@ -3828,7 +3836,7 @@ async function loadDiscover() {
   for (const topic of settings.topics) {
     if (discoverState.topics.has(topic)) continue;
     try {
-      const { shows } = await searchShows(topic, 12);
+      const { shows } = await searchShows(topicSearchQuery(topic), 12);
       discoverState.topics.set(topic, shows);
       registerShows(shows);
     } catch {
@@ -5442,6 +5450,16 @@ function settingsView() {
       <textarea id="topicsInput" spellcheck="false">${esc(settings.topics.join('\n'))}</textarea>
       <div class="actions"><button class="btn" data-action="save-topics">Save topics</button></div>
     </div>
+    <div class="field">
+      <label><input type="checkbox" id="shareFollowsInput" ${settings.shareFollows ? 'checked' : ''}>
+        Share topics and followed shows for ranking</label>
+      <p class="hint">Off by default. When on, your topics and public
+        subscriptions are sent to Podcast Robot as ranking hints for
+        search and trending, so that service can see them alongside your
+        IP address. Private/member feeds are never included. Topic rows
+        still search by their own topic either way — that is how the row
+        itself works.</p>
+    </div>
 
     <h2>Playback</h2>
     <div class="field">
@@ -5622,7 +5640,7 @@ function settingsView() {
     </div>
     <p class="hint">Run setup again reopens the welcome setup (your current topics are prefilled).</p>
     <p class="hint">Checks for a newer version and reloads if one is found. Your subscriptions, progress, downloads, Podcast Index key and feed proxy are kept.</p>
-    <p class="muted">No account and no server of its own — your subscriptions, progress and downloads stay on this device. Search and discovery use Podcast Robot (Podcast Index data); episodes and show notes come from each show's RSS feed, through your feed proxy when configured, with directory fallbacks for public feeds. <a href="https://github.com/sc137/Podcaster#readme" target="_blank" rel="noopener noreferrer">Full details in the project README</a>.</p>
+    <p class="muted">No account and no server of its own — your subscriptions, progress and downloads stay on this device. Search and discovery use Podcast Robot (Podcast Index data) — your topics and subscriptions are not sent to it as ranking hints unless you opt in under Discover settings above; episodes and show notes come from each show's RSS feed, through your feed proxy when configured, with directory fallbacks for public feeds. <a href="https://github.com/sc137/Podcaster#readme" target="_blank" rel="noopener noreferrer">Full details in the project README</a>.</p>
     <h3>What is a podcast?</h3>
     <p class="muted">A podcast is simply an <a href="https://en.wikipedia.org/wiki/RSS" target="_blank" rel="noopener noreferrer">RSS</a> feed with an audio file, like an MP3, attached to each episode. There is no central podcast authority or required hosting service. You can record your own audio, publish your own feed, and share it directly with your audience.</p>
     <p class="muted">Many thanks to <a href="https://archive.org/details/the-history-of-podcasting-adam-curry" target="_blank" rel="noopener noreferrer">Adam Curry</a> and Dave Winer for making audio broadcasting free and accessible to everyone.</p>`;
@@ -6338,7 +6356,7 @@ async function handleAction(action, el) {
       downloadedKeys.clear(); downloadsList = [];
       settings = {
         topics: [...DEFAULT_TOPICS], skipBack: 15, skipForward: 30, speed: 1,
-        autoCheck: true, backgroundCheck: true, carSkip: true,
+        autoCheck: true, backgroundCheck: true, carSkip: true, shareFollows: false,
         downloadRetention: 'off', launchPreference: 'previous',
         piApiKey: '', piApiSecret: '', feedProxyUrl: '', onboarded: false,
       };
@@ -6518,11 +6536,27 @@ document.addEventListener('input', (e) => {
   if (slider) setTrimDbForFeed(slider.dataset.feed, Number(slider.value));
 });
 
+// Stream intent: resolve one channel's playlist when the user
+// presses or focuses its card, ahead of the click, so the play tap
+// can still start synchronously on iOS without bulk-prefetching
+// every SomaFM playlist on Discover load.
+for (const intentEvent of ['pointerdown', 'focusin']) {
+  document.addEventListener(intentEvent, (e) => {
+    const el = e.target.closest?.('[data-action="play-stream"]');
+    const stream = el && streamRegistry.get(el.dataset.streamId);
+    if (stream) prefetchStreamUrls([stream]);
+  });
+}
+
 document.addEventListener('change', (e) => {
   if (e.target.id === 'carSkipInput') {
     settings.carSkip = e.target.checked;
     saveSettings();
     setMediaSession(); // re-register handlers with the new behavior
+  }
+  if (e.target.id === 'shareFollowsInput') {
+    settings.shareFollows = e.target.checked;
+    saveSettings();
   }
   if (e.target.id === 'autoCheckInput') {
     settings.autoCheck = e.target.checked;

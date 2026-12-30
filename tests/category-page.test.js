@@ -26,7 +26,7 @@ test('discover headings open category pages', () => {
 });
 
 test('category page loads 50, rows have subscribe + play latest, states', () => {
-  assert.match(app, /searchShows\(topic, CATEGORY_PAGE_SIZE\)/);
+  assert.match(app, /searchShows\(topicSearchQuery\(topic\), CATEGORY_PAGE_SIZE\)/);
   assert.match(app, /trendingShows\(CATEGORY_PAGE_SIZE\)/);
   assert.match(app, /data-action="play-latest-show"/);
   assert.match(app, /data-action="toggle-subscribe"/);

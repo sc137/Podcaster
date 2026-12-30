@@ -460,9 +460,10 @@ Troubleshooting proxy errors:
   your browser's local storage; downloaded episodes live in the
   browser's IndexedDB.
 - The only network requests are the ones needed to work: Podcast Robot
-  for search, trending, and live shows (with your topics and followed
-  shows sent as ranking hints — private feed addresses are never
-  included; it stores nothing), each show's own RSS feed and audio
+  for search, trending, and live shows (your topics and followed
+  shows are sent as ranking hints only if you opt in under
+  Settings → Discover — off by default, and private feed addresses
+  are never included; a topic row still searches by its own topic), each show's own RSS feed and audio
   host for episodes and playback, and Podcast Index or the Apple
   Podcasts directory as fallbacks for public feeds only. If you
   configure your own feed proxy, a feed address goes there only after

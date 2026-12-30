@@ -166,8 +166,11 @@ test('normalizeStreams preserves streamUrls fallbacks', () => {
 });
 
 test('app wiring: pre-resolved streams, synchronous play, fallbacks, SomaFM last', () => {
-  // Playlists resolve at Discover/subscribe/add/init time, not in the tap.
-  assert.match(app, /prefetchStreamUrls\(somaState\.channels\)/);
+  // Playlists resolve on intent/category/subscribe/add/init, not bulk
+  // on Discover load and not only in the tap.
+  assert.doesNotMatch(app, /prefetchStreamUrls\(somaState\.channels\)/);
+  assert.match(app, /prefetchStreamUrls\(channels \|\| \[\]\)/);
+  assert.match(app, /prefetchStreamUrls\(\[stream\]\)/);
   assert.match(app, /prefetchStreamUrls\(\[record\]\)/);
   assert.match(app, /prefetchStreamUrls\(streams\)/);
   // Known URLs start synchronously; fallbacks with a 20s no-progress window.

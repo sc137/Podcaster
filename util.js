@@ -1600,3 +1600,12 @@ export function mergeStreams(local, incoming) {
 export function manualStreamId(url) {
   return `stream:${String(url ?? '').trim().toLowerCase()}`;
 }
+
+/** Search query for a Discover topic row. Bare "macOS" mostly
+ *  fuzzy-matches "Maco" in directory search, so query the platform
+ *  by its fuller name; the row still displays the user's topic. */
+export function topicSearchQuery(topic) {
+  const t = String(topic ?? '').trim();
+  if (/^mac\s?os$/i.test(t)) return 'Apple Mac macOS';
+  return t;
+}
