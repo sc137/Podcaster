@@ -226,6 +226,37 @@ export function isPlayingEpisode(currentKey, key, { paused = true, ended = false
   return Boolean(key) && currentKey === key && !paused && !ended;
 }
 
+/**
+ * Media Session playbackState for the loaded episode. Explicitly
+ * reporting 'paused' (instead of leaving the default 'none') is what
+ * tells iOS/Android this app still owns the now-playing session while
+ * paused, so a car/headset play command resumes here rather than
+ * falling through to whichever app played last. 'none' only when no
+ * episode is loaded at all.
+ */
+export function mediaSessionPlaybackState({ hasCurrent = false, paused = true, ended = false } = {}) {
+  if (!hasCurrent) return 'none';
+  return !paused && !ended ? 'playing' : 'paused';
+}
+
+/**
+ * Artwork URL for MediaMetadata: must be absolute for iOS lock
+ * screen / car displays. Feed artwork is usually absolute already
+ * (http upgraded to https); a relative candidate resolves against
+ * the app base. Non-http(s) or unparseable -> '' (caller falls back
+ * to the app icon).
+ */
+export function absoluteArtworkUrl(url, base) {
+  const upgraded = upgradeArtworkUrl(url);
+  if (!upgraded) return '';
+  try {
+    const resolved = new URL(upgraded, base);
+    return /^https?:$/.test(resolved.protocol) ? resolved.href : '';
+  } catch {
+    return '';
+  }
+}
+
 export function clamp(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }

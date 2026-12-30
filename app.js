@@ -35,13 +35,13 @@ import {
   DEFAULT_ONBOARDING_TOPICS, PRESET_TOPICS, shouldShowOnboarding,
   detectPlatform, installInstructions, normalizeTopics, parseTopicInput,
 } from './onboarding.js';
-import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
+import { escapeHtml as esc, formatTime, formatDuration, formatBytes, formatDate, splitTimecodes, episodeKey, isPlayingEpisode, mediaSessionPlaybackState, absoluteArtworkUrl, clamp, isHlsStream, clampTrimDb, trimToVolume, formatTrimDb, TRIM_MIN_DB, TRIM_MAX_DB, liveItemsSignature, shouldDeferLiveRefresh, refreshOutcome, normalizeChapters, previousChapterTarget, nextChapterTarget, pruneTimestampedCache, pruneOldProgress, formatStorageStatus, normalizeDismissedLatest, pruneDismissedLatest, filterDismissedLatest, normalizeDownloadRetention, normalizeShowDownloadRetention, normalizeShowDownloadRetentionMap, effectiveDownloadRetention, afterFinishingDecision, selectKeepLatestPrune, isPrivateFeedUrl, safeHttpUrl, upgradeArtworkUrl, pickArtwork, validateProxyTemplate, isProxyConfigured, fetchFeedText, parseLatestRss, EPISODE_PAGE_SIZE, episodePage, createDebounced } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.2';
+const APP_VERSION = '1.13.3';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1754,8 +1754,9 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
     // chaptersUrl the playing snapshot lacked (e.g. RSS vs directory).
     if (!current.ep.chaptersUrl && ep.chaptersUrl) current.ep.chaptersUrl = ep.chaptersUrl;
     loadChaptersForEpisode(current.ep);
-    applyVolume();
-    await audio.play().catch(() => {});
+    // Same recovery path as mini-player/lock screen: a dead stream
+    // or revoked blob URL after backgrounding reloads once.
+    await resumePlayback();
     updatePlayerUi();
     return;
   }
@@ -1797,6 +1798,9 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
     updatePlayerUi();
   };
   audio.addEventListener('loadedmetadata', onMeta);
+  // Assert the session before play() so lock screen/car controls
+  // exist even if this play attempt fails.
+  setMediaSession();
   try {
     await audio.play();
   } catch (e) {
@@ -1805,11 +1809,13 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
       : `Playback failed: ${e.message || 'the audio host may be unreachable.'}`, 5000);
   }
   setMediaSession();
+  persistNowPlaying();
   updatePlayerUi();
   render();
 }
 
 function saveCurrentProgress() {
+  persistNowPlaying();
   if (!current || current.ep.live || !Number.isFinite(audio.currentTime)) return;
   const key = episodeKey(current.ep);
   if (audio.currentTime > 3) {
@@ -1826,13 +1832,8 @@ function saveCurrentProgress() {
 
 async function togglePlay() {
   if (!current) return;
-  if (audio.paused) {
-    applyVolume(); // pick up any trim change made while paused
-    if (current.ep.live) {
-      // Rejoin at the live edge instead of resuming a stale buffer.
-      try { await attachAudioSource(current.ep); } catch (e) { toast(e.message, 5000); return; }
-    }
-    audio.play().catch(() => {});
+  if (audio.paused || audio.ended) {
+    await resumePlayback();
   } else {
     audio.pause();
   }
@@ -1947,18 +1948,50 @@ function setSleepTimer(value) {
   }
 }
 
+// ------------------------------------------------- media session / resume
+// iOS hands the now-playing session (lock screen, Control Center, car
+// Bluetooth/AVRCP) to whichever app last reported itself. Podcaster
+// used to register metadata/handlers once at play time and never set
+// playbackState, so pausing/backgrounding let iOS evict the session
+// and a car play command resumed Overcast/Music instead. Now the
+// session is re-asserted on play, pause, background/foreground and
+// pageshow, playbackState is always explicit ('paused' while loaded,
+// never cleared on pause), and the loaded episode is persisted so a
+// relaunch after iOS evicts the PWA restores it paused — session
+// present, src loaded, position kept — without autoplaying.
+function syncMediaSessionState() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = mediaSessionPlaybackState({
+      hasCurrent: Boolean(current),
+      paused: audio.paused,
+      ended: audio.ended,
+    });
+  } catch { /* older Safari: playbackState is read-only there */ }
+}
+
 function setMediaSession() {
-  if (!('mediaSession' in navigator) || !current) return;
-  const art = pickArtwork(current.ep.image, current.show?.image);
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: current.ep.title,
-    artist: current.show?.title || '',
-    album: current.show?.author || '',
-    artwork: art ? [{ src: art, sizes: '512x512' }] : [],
-  });
+  if (!('mediaSession' in navigator)) return;
+  if (!current) { syncMediaSessionState(); return; }
+  // Artwork must be an absolute URL for iOS lock screen / car
+  // displays; fall back to the app icon so metadata is never
+  // artwork-less (an empty artwork list can cost the session).
+  const art = absoluteArtworkUrl(pickArtwork(current.ep.image, current.show?.image), location.href)
+    || new URL('icon-512.png', location.href).href;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: current.ep.title,
+      artist: current.show?.title || '',
+      album: current.show?.author || '',
+      artwork: [{ src: art, sizes: '512x512' }],
+    });
+  } catch { /* MediaMetadata unsupported: handlers still register */ }
   const handlers = {
-    play: () => audio.play().catch(() => {}),
+    play: () => { resumePlayback(); },
     pause: () => audio.pause(),
+    // Stop = pause and keep the session loaded, so a following car /
+    // headset play resumes this episode instead of another app.
+    stop: () => audio.pause(),
     seekbackward: (d) => seekBy(-(d.seekOffset || settings.skipBack)),
     seekforward: (d) => seekBy(d.seekOffset || settings.skipForward),
     seekto: (d) => { if (!current.ep.live && Number.isFinite(d.seekTime)) audio.currentTime = d.seekTime; },
@@ -1974,6 +2007,148 @@ function setMediaSession() {
   for (const [action, handler] of Object.entries(handlers)) {
     try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* unsupported action */ }
   }
+  syncMediaSessionState();
+}
+
+// Persist the loaded episode (never a live stream — it would be stale
+// on relaunch) so restoreNowPlaying() can rebuild the session after
+// iOS evicts the installed app from memory.
+function persistNowPlaying() {
+  if (!current || current.ep.live) return;
+  LS.set('nowPlaying', {
+    ep: current.ep,
+    show: current.show,
+    pos: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+    savedAt: new Date().toISOString(),
+  });
+}
+
+async function restoreNowPlaying() {
+  if (current) return;
+  const saved = LS.get('nowPlaying', null);
+  const ep = saved?.ep;
+  if (!ep || ep.live || (!ep.audioUrl && !downloadedKeys.has(episodeKey(ep)))) return;
+  const key = episodeKey(ep);
+  current = { ep: snapshotEpisode(ep), show: snapshotShow(saved.show) };
+  currentChaptersKey = key;
+  currentChapters = chapterCache.get(key) || [];
+  loadChaptersForEpisode(current.ep);
+  const downloaded = await downloadGet(key);
+  try {
+    if (downloaded?.blob) {
+      // Blob URLs die with the page that created them; mint a fresh
+      // one from IndexedDB on every restore/reload.
+      currentObjectUrl = URL.createObjectURL(downloaded.blob);
+      audio.src = currentObjectUrl;
+    } else {
+      audio.src = ep.audioUrl;
+    }
+  } catch { /* src assignment is best-effort; resume reloads anyway */ }
+  audio.playbackRate = settings.speed || 1;
+  applyVolume();
+  const resumeAt = progress[key]?.pos ?? saved.pos ?? 0;
+  const onMeta = () => {
+    audio.removeEventListener('loadedmetadata', onMeta);
+    if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
+      audio.currentTime = resumeAt;
+    }
+    updatePlayerUi();
+  };
+  audio.addEventListener('loadedmetadata', onMeta);
+  // Loaded and paused, session asserted — no autoplay. If the user
+  // then gets in the car, the play command lands here.
+  setMediaSession();
+  updatePlayerUi();
+}
+
+// play() that also fails on a stall: after a long pause/background
+// iOS may leave the element with a dead network stream or revoked
+// blob URL, where play() either rejects or pends forever with
+// readyState stuck low. Bound the wait so resume can reload.
+function playWithStallWatch(timeoutMs = 10000) {
+  return Promise.race([
+    audio.play(),
+    new Promise((_, reject) => setTimeout(() => {
+      if (audio.paused) reject(new Error('Playback stalled.'));
+    }, timeoutMs)),
+  ]).then(() => {
+    if (audio.paused) throw new Error('Playback did not start.');
+  });
+}
+
+async function reloadCurrentSource(pos) {
+  const key = episodeKey(current.ep);
+  destroyHls();
+  const downloaded = current.ep.live ? null : await downloadGet(key);
+  if (downloaded?.blob) {
+    const stale = currentObjectUrl;
+    currentObjectUrl = URL.createObjectURL(downloaded.blob);
+    audio.src = currentObjectUrl;
+    if (stale) URL.revokeObjectURL(stale);
+  } else {
+    await attachAudioSource(current.ep);
+  }
+  // Reassigning the same src URL is a no-op in some browsers; force
+  // the load algorithm so a dead stream actually reconnects and
+  // loadedmetadata fires. Skipped for hls.js (MSE owns the element).
+  if (!hlsInstance) { try { audio.load(); } catch { /* not ready */ } }
+  audio.playbackRate = current.ep.live ? 1 : (settings.speed || 1);
+  applyVolume();
+  if (!current.ep.live && pos > 0) {
+    await new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(done, 10000);
+      audio.addEventListener('loadedmetadata', () => {
+        if (!audio.duration || pos < audio.duration - 5) audio.currentTime = pos;
+        done();
+      }, { once: true });
+    });
+  }
+}
+
+let resumeInFlight = null;
+/**
+ * Resume the loaded episode from mini-player, lock screen, Control
+ * Center or car. First try plain play() (live rejoins at the edge);
+ * on rejection/stall reload the source once — fresh blob URL for
+ * downloads, fresh stream otherwise — seek back to the saved
+ * position and retry. Toast only if the retry also fails.
+ */
+function resumePlayback() {
+  if (!current) return Promise.resolve(false);
+  if (resumeInFlight) return resumeInFlight;
+  resumeInFlight = (async () => {
+    applyVolume(); // pick up any trim change made while paused
+    const key = episodeKey(current.ep);
+    const pos = current.ep.live
+      ? 0
+      : (audio.currentTime > 0 ? audio.currentTime : (progress[key]?.pos || 0));
+    try {
+      if (current.ep.live) {
+        await attachAudioSource(current.ep);
+      } else if (audio.ended) {
+        audio.currentTime = 0;
+      }
+      await playWithStallWatch();
+      return true;
+    } catch {
+      try {
+        await reloadCurrentSource(pos);
+        await playWithStallWatch();
+        return true;
+      } catch {
+        toast(current.ep.live
+          ? 'Live stream could not restart. It may have ended, or the stream host is unreachable.'
+          : 'Playback could not resume. Check your connection and try again.', 6000);
+        return false;
+      }
+    } finally {
+      setMediaSession();
+      updatePlayerUi();
+      syncPlaybackIndicators();
+    }
+  })();
+  return resumeInFlight.finally(() => { resumeInFlight = null; });
 }
 
 async function playNextInQueue() {
@@ -2062,11 +2237,12 @@ audio.addEventListener('timeupdate', () => {
     } catch { /* not supported everywhere */ }
   }
 });
-audio.addEventListener('play', () => { updatePlayerUi(); syncPlaybackIndicators(); });
-audio.addEventListener('pause', () => { saveCurrentProgress(); updatePlayerUi(); syncPlaybackIndicators(); });
+audio.addEventListener('play', () => { setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
+audio.addEventListener('pause', () => { saveCurrentProgress(); setMediaSession(); updatePlayerUi(); syncPlaybackIndicators(); });
 audio.addEventListener('loadedmetadata', updatePlayerUi);
 audio.addEventListener('progress', updatePlayerUiThrottled);
 audio.addEventListener('error', () => {
+  syncMediaSessionState();
   if (current?.ep.live && !audio.paused) {
     toast('Live stream interrupted. It may have ended, or the connection dropped.', 5000);
   }
@@ -2075,6 +2251,7 @@ audio.addEventListener('error', () => {
 });
 audio.addEventListener('ended', async () => {
   syncPlaybackIndicators();
+  syncMediaSessionState();
   if (current?.ep.live) {
     // A live stream ending is not an episode finishing: no played mark,
     // no queue advance, no progress.
@@ -2097,7 +2274,15 @@ audio.addEventListener('ended', async () => {
   render();
 });
 window.addEventListener('beforeunload', saveCurrentProgress);
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveCurrentProgress(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveCurrentProgress();
+  // Re-assert metadata/handlers/playbackState on both transitions:
+  // backgrounding is exactly when iOS may drop the session, and
+  // foregrounding after a failed resume is the recovery point.
+  setMediaSession();
+});
+window.addEventListener('pageshow', () => setMediaSession());
+window.addEventListener('pagehide', () => { saveCurrentProgress(); setMediaSession(); });
 
 function skipLabels() {
   $('#miniBack').textContent = `↺${settings.skipBack}`;
@@ -5008,6 +5193,14 @@ async function handleAction(action, el) {
     case 'clear-data': {
       if (!confirm('Erase all subscriptions, progress, queue, settings and downloads stored on this device? Export an OPML or JSON backup first if you want to keep them.')) break;
       cancelAllRetentionDeletes();
+      audio.pause();
+      current = null;
+      if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
+      audio.removeAttribute('src');
+      if ('mediaSession' in navigator) {
+        try { navigator.mediaSession.metadata = null; } catch { /* unsupported */ }
+      }
+      syncMediaSessionState();
       localStorage.clear();
       const all = await downloadsAll();
       for (const d of all) await downloadDelete(d.key);
@@ -5385,6 +5578,7 @@ async function init() {
   skipLabels();
   registerShows(subscriptions);
   await refreshDownloadIndex();
+  await restoreNowPlaying();
   render();
   loadLive();
   // Tick every 30s; loadLive itself enforces the 5-minute TTL and

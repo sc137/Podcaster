@@ -93,7 +93,15 @@ everyone.
   shows play slightly below full volume — turn the device volume up to
   compensate. Note: iPhone Safari ignores web-page volume control, so
   the trim has no effect there; it works on Android, desktop, and
-  car/headset playback from those.
+  car/headset playback from those. Podcaster keeps its lock-screen /
+  car media session while paused and restores the last episode
+  (paused, at your position) when the app relaunches, so a car or
+  headset play button resumes Podcaster. Honest limit: iOS gives the
+  session to whichever app played most recently and may still evict
+  a backgrounded web app — if another app played after Podcaster, or
+  Podcaster was force-quit, open Podcaster once before driving so it
+  is the session that resumes. Nothing can stop another app from
+  autoplaying when Bluetooth connects; that is iOS/car behavior.
 - **Episode pages** — show notes read directly from the show's RSS feed,
   with timestamps as tappable links that jump the player to that moment.
   Chapters, transcripts, soundbites, and people appear when the feed
