@@ -79,7 +79,7 @@ test('busy state on mini/sheet/episode resume surfaces', () => {
 });
 
 test('audio element in DOM, preload auto, playsinline, src attribute path', () => {
-  assert.match(html, /<audio id="audio" preload="auto" playsinline><\/audio>/);
+  assert.match(html, /<audio id="audio" preload="auto" playsinline referrerpolicy="no-referrer"><\/audio>/);
   assert.doesNotMatch(html, /<source/);
   assert.match(app, /audio\.src = ep\.audioUrl/);
 });

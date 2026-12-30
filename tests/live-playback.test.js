@@ -171,41 +171,61 @@ test('app wiring: coalesced live attempts, generation guard, 20s window', () => 
   assert.doesNotMatch(app, /Promise\.race\(\[\s*audio\.play\(\)/);
 });
 
-import { icecastDirectUrl, expandStreamCandidates } from '../util.js';
+import { icecastDirectUrl, expandStreamCandidates, isWebKitSafariUA } from '../util.js';
 
-test('Safari: SomaFM ice URLs get a fresh _ic2 to skip the 302 redirect', () => {
-  // Icecast-KH 302-redirects Safari to ?_ic2=<epoch-ms>; Safari's
-  // media stack stalls silent on that redirect (desktop Safari
-  // screenshot 2026-12-29: spinner, no audio). Verified live:
-  // ice6 groovesalad-128-mp3 without _ic2 -> 302, with fresh
-  // _ic2 -> 200 audio/mpeg.
+const SAFARI_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+const CRIOS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0.0.0 Mobile/15E148 Safari/604.1';
+const FIREFOX_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0';
+
+test('UA matrix: WebKit/Safari detection', () => {
+  assert.equal(isWebKitSafariUA(SAFARI_UA), true);
+  assert.equal(isWebKitSafariUA(CRIOS_UA), true);
+  assert.equal(isWebKitSafariUA(CHROME_UA), false);
+  assert.equal(isWebKitSafariUA(FIREFOX_UA), false);
+  assert.equal(isWebKitSafariUA(''), false);
+});
+
+test('SomaFM _ic2: fresh for WebKit, stripped otherwise', () => {
   assert.equal(
-    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3', 1234567890),
+    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3', 1234567890, SAFARI_UA),
     'https://ice6.somafm.com/groovesalad-128-mp3?_ic2=1234567890');
-  // Existing _ic2 kept; non-SomaFM and non-stream URLs untouched.
+  // Stale stored _ic2 is refreshed for Safari, stripped for Chrome.
   assert.equal(
-    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99', 123),
-    'https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99');
-  assert.equal(icecastDirectUrl('https://example.com/stream-128-mp3', 123),
+    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99', 123, SAFARI_UA),
+    'https://ice6.somafm.com/groovesalad-128-mp3?_ic2=123');
+  assert.equal(
+    icecastDirectUrl('https://ice6.somafm.com/groovesalad-128-mp3?_ic2=99', 123, CHROME_UA),
+    'https://ice6.somafm.com/groovesalad-128-mp3');
+  assert.equal(icecastDirectUrl('https://example.com/stream-128-mp3', 123, SAFARI_UA),
     'https://example.com/stream-128-mp3');
-  assert.equal(icecastDirectUrl('https://ice6.somafm.com/groovesalad.pls', 123),
+  assert.equal(icecastDirectUrl('https://ice6.somafm.com/groovesalad.pls', 123, SAFARI_UA),
     'https://ice6.somafm.com/groovesalad.pls');
 });
 
-test('SomaFM 256k candidates expand to 128k first, 256k as fallback', () => {
+test('SomaFM candidates: Safari AAC first, Chrome MP3 128 first', () => {
+  const urls = [
+    'https://ice6.somafm.com/groovesalad-256-mp3',
+    'https://ice2.somafm.com/groovesalad-256-mp3',
+  ];
+  assert.deepEqual(expandStreamCandidates(urls, CHROME_UA), [
+    'https://ice6.somafm.com/groovesalad-128-mp3',
+    'https://ice2.somafm.com/groovesalad-128-mp3',
+    'https://ice6.somafm.com/groovesalad-256-mp3',
+    'https://ice2.somafm.com/groovesalad-256-mp3',
+    'https://ice6.somafm.com/groovesalad-128-aac',
+    'https://ice2.somafm.com/groovesalad-128-aac',
+  ]);
+  assert.deepEqual(expandStreamCandidates(urls, SAFARI_UA), [
+    'https://ice6.somafm.com/groovesalad-128-aac',
+    'https://ice2.somafm.com/groovesalad-128-aac',
+    'https://ice6.somafm.com/groovesalad-128-mp3',
+    'https://ice2.somafm.com/groovesalad-128-mp3',
+    'https://ice6.somafm.com/groovesalad-256-mp3',
+    'https://ice2.somafm.com/groovesalad-256-mp3',
+  ]);
   assert.deepEqual(
-    expandStreamCandidates([
-      'https://ice6.somafm.com/groovesalad-256-mp3',
-      'https://ice2.somafm.com/groovesalad-256-mp3',
-    ]),
-    [
-      'https://ice6.somafm.com/groovesalad-128-mp3',
-      'https://ice2.somafm.com/groovesalad-128-mp3',
-      'https://ice6.somafm.com/groovesalad-256-mp3',
-      'https://ice2.somafm.com/groovesalad-256-mp3',
-    ]);
-  assert.deepEqual(
-    expandStreamCandidates(['https://example.com/live.mp3']),
+    expandStreamCandidates(['https://example.com/live.mp3'], SAFARI_UA),
     ['https://example.com/live.mp3']);
 });
 
@@ -231,7 +251,8 @@ test('advancing currentTime without playing event is success', async () => {
 });
 
 test('app wiring: Safari live fixes + toast outcome + coalesced taps', () => {
-  assert.match(app, /audio\.src = icecastDirectUrl\(url\)/);
+  assert.match(app, /audio\.src = icecastDirectUrl\(url, Date\.now\(\), navigator\.userAgent\)/);
+  assert.match(app, /audio\.referrerPolicy = 'no-referrer'/);
   assert.match(app, /audio\.preload = 'none'/);
   assert.match(app, /expandStreamCandidates\(normalizeStreamUrls/);
   // No explicit load() in the live attempt path.

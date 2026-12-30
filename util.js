@@ -1371,21 +1371,39 @@ export function streamHost(url) {
 }
 
 /**
+ * True for WebKit browsers that get Icecast-KH's Safari redirect:
+ * Safari proper plus iOS browsers (CriOS/FxiOS/EdgiOS are WebKit
+ * underneath). Desktop Chrome/Edge/Firefox are excluded — they
+ * answer 200 directly and a _ic2 query is unnecessary there.
+ */
+export function isWebKitSafariUA(ua = '') {
+  const s = String(ua || '');
+  if (!/AppleWebKit/i.test(s)) return false;
+  if (/CriOS|FxiOS|EdgiOS|OPiOS/i.test(s)) return true;
+  return !/Chrome|Chromium|Edg\/|Firefox|OPR\//i.test(s);
+}
+
+/**
  * Icecast-KH (SomaFM's server) 302-redirects Safari user agents to
  * the same URL plus ?_ic2=<epoch-ms> as a cache workaround, and
  * Safari's media stack can stall on that redirect for a live
- * stream (spinner, no audio, no error — user report 2026-12-29,
- * desktop Safari). Pre-appending a fresh _ic2 makes the server
- * answer 200 audio/mpeg directly (verified against ice6.somafm.com:
- * no _ic2 -> 302, fresh _ic2 -> 200). Only SomaFM ice hosts are
- * rewritten; other URLs pass through untouched.
+ * stream. For WebKit UAs, set a FRESH _ic2 (a stored stale one is
+ * rejected) so the server answers 200 directly. For other UAs,
+ * strip any stored _ic2. Only SomaFM ice hosts are rewritten.
+ *
+ * The bigger blocker (verified 2026-12-29): SomaFM 403s stream
+ * requests carrying a github.io Referer (hotlink protection) —
+ * Chrome then reports NotSupportedError, Safari stalls. The app
+ * sets referrerPolicy 'no-referrer' on live attempts; direct
+ * navigation worked because it sends no such Referer.
  */
-export function icecastDirectUrl(url, now = Date.now()) {
+export function icecastDirectUrl(url, now = Date.now(), ua = '') {
   try {
     const u = new URL(String(url || ''));
     if (!/(^|\.)somafm\.com$/i.test(u.hostname)) return url;
     if (!/-\d+-(mp3|aac)$/i.test(u.pathname)) return url;
-    if (!u.searchParams.has('_ic2')) u.searchParams.set('_ic2', String(now));
+    if (isWebKitSafariUA(ua)) u.searchParams.set('_ic2', String(now));
+    else u.searchParams.delete('_ic2');
     return u.toString();
   } catch { return url; }
 }
@@ -1393,19 +1411,27 @@ export function icecastDirectUrl(url, now = Date.now()) {
 /**
  * Candidate stream URLs in attempt order. SomaFM's channels.json
  * "highest" MP3 playlist is 256 kbps; the standard 128 kbps mount
- * (same hosts, -128-mp3) starts far more reliably in Safari and is
- * what SomaFM's own direct-stream pages list, so 128k variants are
- * tried first and the 256k originals remain as fallbacks.
+ * is tried first, 256k remains a fallback, and the 128k AAC mount
+ * (-128-aac, same hosts) is included — first for WebKit/Safari
+ * (native AAC, avoids MP3 icecast quirks), last for others.
  */
-export function expandStreamCandidates(urls) {
+export function expandStreamCandidates(urls, ua = '') {
   const clean = normalizeStreamUrls(urls);
-  const lower = [];
+  const mp3_128 = [];
+  const aac_128 = [];
   for (const url of clean) {
-    if (/(^|\.)somafm\.com$/i.test(streamHost(url)) && /-256-mp3$/i.test(new URL(url).pathname)) {
-      lower.push(url.replace(/-256-mp3$/i, '-128-mp3'));
+    if (!/(^|\.)somafm\.com$/i.test(streamHost(url))) continue;
+    const path = new URL(url).pathname;
+    if (/-256-mp3$/i.test(path)) {
+      mp3_128.push(url.replace(/-256-mp3$/i, '-128-mp3'));
+      aac_128.push(url.replace(/-256-mp3$/i, '-128-aac'));
+    } else if (/-128-mp3$/i.test(path)) {
+      aac_128.push(url.replace(/-128-mp3$/i, '-128-aac'));
     }
   }
-  return normalizeStreamUrls([...lower, ...clean]);
+  return isWebKitSafariUA(ua)
+    ? normalizeStreamUrls([...aac_128, ...mp3_128, ...clean])
+    : normalizeStreamUrls([...mp3_128, ...clean, ...aac_128]);
 }
 
 /** One-line stream failure/success diagnostic for Advanced. */

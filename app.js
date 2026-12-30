@@ -41,7 +41,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.14.3';
+const APP_VERSION = '1.14.4';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -2149,7 +2149,7 @@ function recordStreamDiagnostic(diag) {
 
 /** Candidate URLs for a live episode: current first, then fallbacks. */
 function liveCandidateUrls(ep) {
-  return expandStreamCandidates(normalizeStreamUrls(ep?.streamUrls, ep?.audioUrl));
+  return expandStreamCandidates(normalizeStreamUrls(ep?.streamUrls, ep?.audioUrl), navigator.userAgent);
 }
 
 /**
@@ -2173,7 +2173,11 @@ function attemptLiveUrl(ep, url, isCurrent = null) {
   // live stream, so live attempts use preload="none" and no
   // explicit load(). Episodes restore preload="auto" in playEpisode.
   audio.preload = 'none';
-  audio.src = icecastDirectUrl(url);
+  // SomaFM hotlink-blocks stream requests with a github.io Referer
+  // (403 text/html -> Chrome NotSupportedError, Safari stall;
+  // verified 2026-12-29). No Referer on live attempts.
+  try { audio.referrerPolicy = 'no-referrer'; } catch { /* older engines */ }
+  audio.src = icecastDirectUrl(url, Date.now(), navigator.userAgent);
   audio.playbackRate = 1;
   applyVolume();
   return playWithStallWatch(LIVE_STALL_MS, { maxMs: LIVE_MAX_MS, isCurrent });
