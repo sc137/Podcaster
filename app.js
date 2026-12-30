@@ -41,7 +41,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.13.6';
+const APP_VERSION = '1.13.7';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -4254,7 +4254,7 @@ function autoSaveOpmlHtml() {
       </div>` : `
       <p class="muted small">Automatic local-file saving needs the File System
         Access API (desktop Chrome or Edge). This browser does not support it —
-        Safari and iOS included — so use <strong>Export OPML</strong> above
+        Safari and iOS included — so use <strong>Export OPML</strong> in Your Data above
         whenever you want a copy (the share sheet can save it to Files or
         another app), or publish to a Gist below.</p>
       <div class="actions">
@@ -4263,7 +4263,7 @@ function autoSaveOpmlHtml() {
     </fieldset>
 
     <details class="trim-disclosure settings-disclosure" data-disclosure-key="opml-gist-publish">
-      <summary>Advanced · Publish OPML to a GitHub Gist · <span class="muted">${autoSaveOpml.gist.enabled ? 'on' : 'off'}</span></summary>
+      <summary>Publish OPML to a GitHub Gist · <span class="muted">${autoSaveOpml.gist.enabled ? 'on' : 'off'}</span></summary>
       <p class="muted small">Publish your public subscriptions as a public Gist
         that stays updated, so anyone (or any agent) can poll the raw OPML URL.
         Setup takes a minute:</p>
@@ -4552,9 +4552,9 @@ function onboardingView() {
         <button class="btn big" data-action="onboard-back">Back</button>
         <button class="btn primary big" data-action="onboard-finish">Start discovering</button>
       </div>
-      <p class="hint">Optional, for later: Settings has an Advanced
-      disclosure below Your Data for your own free Podcast Index API key
-      and your own feed proxy. Most people never need either.</p>
+      <p class="hint">Optional, for later: Settings → Advanced (below
+      Your Data) holds your own free Podcast Index API key, your own
+      feed proxy, and OPML auto-save. Most people never need any of it.</p>
       <div class="actions onboard-actions">
         <button class="btn big" data-action="onboard-finish-settings">Open Settings</button>
       </div>
@@ -4645,14 +4645,15 @@ function settingsView() {
         override this in its Show Settings, including Keep all.</p>
     </div>
     <div class="actions">
+      <button class="btn" data-action="export-opml">Export OPML</button>
       <button class="btn" data-action="export-backup">Export JSON backup</button>
       <button class="btn" data-action="import-backup">Import JSON backup</button>
       <button class="btn danger" data-action="clear-data">Erase all local data</button>
     </div>
-    ${autoSaveOpmlHtml()}
-
-    <details class="trim-disclosure settings-disclosure" data-disclosure-key="podcast-index-key">
-      <summary>Advanced · Podcast Index API key · <span class="muted">${piConfigured() ? 'configured' : 'not set'}</span> · Feed proxy · <span class="muted">${proxyConfigured() ? 'configured' : 'not set'}</span></summary>
+    <h2>Advanced</h2>
+    <details class="trim-disclosure settings-disclosure" data-disclosure-key="advanced">
+      <summary>Advanced settings · <span class="muted">API key ${piConfigured() ? 'configured' : 'not set'} · proxy ${proxyConfigured() ? 'configured' : 'not set'} · auto-save OPML ${(autoSaveOpml.local.enabled || autoSaveOpml.gist.enabled) ? 'on' : 'off'}</span></summary>
+      <p class="muted small">Optional power-user settings and diagnostics. Most people never need anything in here.</p>
       <p class="muted small"><strong>Optional: your own Podcast Index API key.</strong>
         Search, trending, and episode lists already work with no key, via
         Podcast Robot. A personal key is only a backup: if Podcast Robot is
@@ -4708,11 +4709,15 @@ function settingsView() {
         <button class="btn" data-action="test-proxy">Test feed proxy</button>
         <button class="btn" data-action="clear-proxy">Clear</button>
       </div>
+      <hr>
+      ${autoSaveOpmlHtml()}
+      <hr>
+      <h3>Diagnostics</h3>
+      <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}</p>
     </details>
 
     <h2>About</h2>
     <p class="muted"><strong>Podcaster — version ${APP_VERSION}</strong></p>
-    <p class="muted small">${esc(formatResumeDiagnostic(lastResumeDiagnostic))}<br>${esc(formatMediaSessionPlay(lastMediaSessionPlayAt))}</p>
     <p class="muted">Made by <a href="https://cantus.us/projects" target="_blank" rel="noopener noreferrer">Sable Cantus</a></p>
     ${featuredSub
       ? `<div class="actions">

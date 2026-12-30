@@ -221,7 +221,7 @@ test('app wiring: preview UI, followed lists, backup, erase, secrets excluded', 
   assert.match(app, /5000/);
   assert.match(app, /splitPublicSubscriptions\(subscriptions, isPrivateFeedUrl\)/);
   assert.match(app, /Local file \(standard\)/);
-  assert.match(app, /Advanced · Publish OPML to a GitHub Gist/);
+  assert.match(app, /Publish OPML to a GitHub Gist/);
   assert.match(app, /Tokens \(classic\)/);
   // Removed destinations stay removed, incl. orphaned config cleanup.
   assert.doesNotMatch(app, /publishToGithub|publishToWorker|ghOwnerInput|workerPublishUrlInput/);
@@ -238,7 +238,7 @@ test('README documents OPML URL import and publishing', () => {
   assert.match(readme, /Import OPML from URL/);
   assert.match(readme, /## Publishing your subscriptions \(OPML\)/);
   assert.match(readme, /Local file \(standard\)/);
-  assert.match(readme, /Advanced: publish to a GitHub Gist/);
+  assert.match(readme, /Publish to a GitHub Gist \(Advanced\)/);
   assert.doesNotMatch(readme, /OPML_KV|GitHub repo \(public OPML feed\)/);
   assert.match(readme, /gist` scope/);
   assert.doesNotMatch(readme, /Beyond the Headlines/);

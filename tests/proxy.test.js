@@ -138,7 +138,7 @@ test('proxy template is excluded from JSON backup export and import', () => {
 
 test('Settings Advanced has masked proxy field with save/test/clear', () => {
   const settings = app.slice(app.indexOf('function settingsView()'));
-  assert.match(settings, /Feed proxy · <span class="muted">\$\{proxyConfigured\(\) \? 'configured' : 'not set'\}/);
+  assert.match(settings, /proxy \$\{proxyConfigured\(\) \? 'configured' : 'not set'\}/);
   assert.match(settings, /<label for="feedProxyUrlInput">Feed proxy URL \(optional\)<\/label>/);
   assert.match(settings, /<input type="password" id="feedProxyUrlInput"/);
   assert.match(settings, /data-action="toggle-proxy-visibility"/);

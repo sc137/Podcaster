@@ -105,8 +105,8 @@ everyone.
   autoplaying when Bluetooth connects; that is iOS/car behavior.
   Resuming after more than a few seconds paused reloads the stream
   at your position automatically (iOS drops paused web-audio
-  streams); Settings → About shows the last resume attempt's result
-  for troubleshooting.
+  streams); Settings → Advanced → Diagnostics shows the last resume
+  attempt's result for troubleshooting.
 - **Episode pages** — show notes read directly from the show's RSS feed,
   with timestamps as tappable links that jump the player to that moment.
   Chapters, transcripts, soundbites, and people appear when the feed
@@ -166,8 +166,8 @@ the episode list instead.
 
 If Podcast Robot is ever unavailable, the player falls back in order:
 
-1. **Your own Podcast Index API key (optional).** In Settings, the
-   Advanced disclosure below Your Data has a place for a free key and secret from
+1. **Your own Podcast Index API key (optional).** Settings → Advanced
+   (the disclosure below Your Data) has a place for a free key and secret from
    <https://api.podcastindex.org/> (create an account; the key and
    secret are two different values). It is only a backup — most people
    never need it. Your key and secret are stored only on your device,
@@ -212,7 +212,8 @@ of your subscriptions.
 
 Podcaster can keep an OPML file of your subscriptions up to date
 automatically — the same kind of published list Import OPML from URL
-reads. Settings → Your Data → **Auto-save OPML** configures it:
+reads. Settings → Advanced → **Auto-save OPML** configures it (plain
+**Export OPML** stays in Settings → Your Data):
 
 - Only **public feeds are written**. Private/member token feeds are
   excluded automatically, and the settings show the counts ("N public
@@ -233,7 +234,7 @@ iOS don't support automatic local-file saving; there, use **Export
 OPML** whenever you want a copy (the share sheet can save it to
 Files or another app), or publish to a Gist below.
 
-### Advanced: publish to a GitHub Gist
+### Publish to a GitHub Gist (Advanced)
 
 For a public OPML feed anyone (or any agent) can poll, Podcaster can
 keep a **public Gist** updated. Setup:
@@ -243,8 +244,8 @@ keep a **public Gist** updated. Setup:
 2. Name it (e.g. "Podcaster OPML"), pick an expiration, and tick
    **only** the `gist` scope. Generate and copy the token.
    (Fine-grained tokens cannot access Gists.)
-3. In Podcaster, open Settings → Your Data → Auto-save OPML →
-   **Advanced · Publish OPML to a GitHub Gist**, paste the token, tick
+3. In Podcaster, open Settings → Advanced → Auto-save OPML →
+   **Publish OPML to a GitHub Gist**, paste the token, tick
    **Publish to Gist automatically**, and save. Podcaster creates the
    public Gist on first save and keeps updating its
    `subscriptions.opml` file; the Gist URL and raw OPML URL then
