@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.7';
+const APP_VERSION = '1.16.8';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -3703,7 +3703,6 @@ function libraryView() {
     <div class="hscroll" data-scroll-key="subscriptions">${subscriptions
       .toSorted((a, b) => a.title.localeCompare(b.title))
       .map(showCard).join('')}</div>
-    ${streamsHtml}
     ${subscriptions.map((sub) => `
       <button class="row" data-action="open-show" data-feed="${esc(sub.feedUrl)}">
         <img src="${esc(pickArtwork(sub.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
@@ -3712,7 +3711,8 @@ function libraryView() {
           <span class="sub">${esc(sub.author || sub.feedUrl)}</span>
         </span>
         <span aria-hidden="true">›</span>
-      </button>`).join('')}`;
+      </button>`).join('')}
+    ${streamsHtml}`;
 }
 
 
