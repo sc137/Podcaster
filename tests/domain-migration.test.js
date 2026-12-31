@@ -31,8 +31,7 @@ test('migration notes explain per-origin data and backup import', () => {
   }
   assert.match(readme, /## Moved to podcaster\.scivx\.net/);
   assert.match(readme, /backup file is required/);
-  assert.match(app, /Podcaster moved to podcaster\.scivx\.net/);
-  assert.match(app, /do not delete it\s+until the import succeeds|Do not delete the old installation until the import/);
+  assert.doesNotMatch(app, /Podcaster moved to podcaster\.scivx\.net/);
 });
 
 test('feed proxy sample defaults to the new origin', () => {

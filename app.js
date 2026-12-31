@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.11';
+const APP_VERSION = '1.16.12';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -5536,17 +5536,6 @@ function settingsView() {
          <p class="hint">Installed, the app launches offline and keeps downloads on the device.</p>`}
 
     <h2>Your Data</h2>
-    <div class="notice warn">
-      <h3>Podcaster moved to podcaster.scivx.net</h3>
-      <p class="small">Browser data is per origin: subscriptions, progress,
-        settings, and downloads saved under the old address do not appear
-        here automatically. If the old installed app still opens, export a
-        JSON backup there first (OPML for subscriptions only), then import
-        it below. Do not delete the old installation until the import
-        succeeds. If the old address no longer opens, an earlier backup
-        file is required. Downloaded audio, Podcast Index credentials, and
-        feed-proxy templates are not in JSON backups.</p>
-    </div>
     <p class="muted">Subscriptions, progress, queue and settings live in this browser's local storage. Downloaded episodes live in IndexedDB on this device. Nothing is sent anywhere except the requests needed to search directories and fetch feeds/audio. No accounts, no analytics, no tracking.</p>
     ${formatStorageStatus(storageStatus).map((line) => `<p class="muted small">${esc(line)}</p>`).join('')}
     <div class="field">
