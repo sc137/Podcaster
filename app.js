@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.9';
+const APP_VERSION = '1.16.10';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -3162,9 +3162,9 @@ function registerShows(shows) {
 // { id, somaId, title, description, genre, image, playlistUrl,
 // streamUrl, streamUrls, source, link, addedAt }; playback reuses the live
 // player mode via an episode-like { live: true, stream: true }.
-// SomaFM's channels.json is CORS-enabled; .pls playlists are
-// pre-resolved (all hosts kept as fallbacks) when Discover loads
-// and at subscribe/add time, never inside the play tap.
+// SomaFM's channels.json is CORS-enabled; .pls playlists resolve
+// lazily (all hosts kept as fallbacks) on card intent, the SomaFM
+// category page, and at subscribe/add time — not on Discover load.
 const SOMA_CHANNELS_URL = 'https://somafm.com/channels.json';
 let somaState = { channels: null, error: '', loading: false };
 const streamRegistry = new Map(); // stream id -> stream record (cards/rows)
@@ -3226,8 +3226,9 @@ function applyStreamUrls(stream, urls) {
  * preserved as host fallbacks. Playlist URLs (.pls/.m3u) are
  * fetched and parsed (direct first, own proxy on CORS failure — a
  * playlist is just a text file). Direct/HLS URLs pass through.
- * Throws user-readable. Callers pre-resolve at Discover/subscribe/
- * add time; play taps use the stored URLs synchronously.
+ * Throws user-readable. Callers pre-resolve on intent/category/
+ * subscribe/add; play taps use the stored URLs synchronously when
+ * available and resolve here otherwise.
  */
 async function resolveStreamUrls(stream) {
   const known = normalizeStreamUrls(stream.streamUrls, stream.streamUrl);
