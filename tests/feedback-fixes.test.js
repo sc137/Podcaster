@@ -43,3 +43,9 @@ test('CORS-blocked downloads retry through own proxy', () => {
   assert.match(app, /buildProxyUrl\(settings\.feedProxyUrl, ep\.audioUrl\)/);
   assert.match(worker, /MAX_CONTENT_LENGTH = 500_000_000/);
 });
+
+test('Library: Streams under subscription carousel, Latest first', () => {
+  const lib = app.slice(app.indexOf('function libraryView'), app.indexOf('// ------------------------------------------------------- category pages'));
+  assert.ok(lib.indexOf('Latest episodes') < lib.indexOf('data-scroll-key="subscriptions"'));
+  assert.ok(lib.indexOf('data-scroll-key="subscriptions"') < lib.lastIndexOf('${streamsHtml}'));
+});

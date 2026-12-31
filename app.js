@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.6';
+const APP_VERSION = '1.16.7';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -3690,7 +3690,6 @@ function libraryView() {
 
   const newCount = subscriptions.filter((s) => isNewEpisode(s.feedUrl)).length;
   return `
-    ${streamsHtml}
     ${continueList.length ? `<h2 id="continueHeading" tabindex="-1">Continue listening</h2>${continueList.map((p) => episodeRow(p.ep, p.show, { showName: true, dismissible: 'Continue listening' })).join('')}` : ''}
     <h2 id="latestHeading" tabindex="-1">Latest episodes ${newCount ? `<span class="badge">${newCount} new</span>` : ''}
       <span style="float:right">${refreshButtonHtml('latest', 'refresh-latest')}</span></h2>
@@ -3704,6 +3703,7 @@ function libraryView() {
     <div class="hscroll" data-scroll-key="subscriptions">${subscriptions
       .toSorted((a, b) => a.title.localeCompare(b.title))
       .map(showCard).join('')}</div>
+    ${streamsHtml}
     ${subscriptions.map((sub) => `
       <button class="row" data-action="open-show" data-feed="${esc(sub.feedUrl)}">
         <img src="${esc(pickArtwork(sub.image) || 'icon.svg')}" alt="" loading="lazy" decoding="async">
