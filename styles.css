@@ -141,6 +141,7 @@ main h2:first-child { margin-top: 4px; }
   font: inherit; background: var(--surface); color: var(--text);
 }
 .field { margin: 14px 0; }
+#addStreamName { width: 100%; margin-bottom: 8px; }
 .field label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 1rem; }
 .field textarea { border-radius: var(--radius); width: 100%; min-height: 84px; }
 .field > input[type="password"] { width: 100%; }
