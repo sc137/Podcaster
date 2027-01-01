@@ -43,7 +43,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
 const audio = $('#audio');
 
-const APP_VERSION = '1.16.12';
+const APP_VERSION = '1.16.13';
 // Featured in Settings -> About, under the version line.
 const FEATURED_SHOW = {
   title: 'Beyond the Headlines',
@@ -1884,7 +1884,7 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
     return;
   }
   const key = episodeKey(ep);
-  if (current && episodeKey(current.ep) === key) {
+  if (current && episodesMatch(current.ep, ep)) {
     if (startAt !== null) { audio.currentTime = startAt; }
     // Pick up chapters if this copy of the episode carries a
     // chaptersUrl the playing snapshot lacked (e.g. RSS vs directory).
@@ -1944,14 +1944,20 @@ async function playEpisode(ep, show, { startAt = null } = {}) {
   audio.playbackRate = ep.live ? 1 : (settings.speed || 1);
   applyVolume(); // per-show trim for the new show (stream, download, or live)
   const resumeAt = ep.live ? 0 : (startAt ?? progress[key]?.pos ?? 0);
-  const onMeta = () => {
-    audio.removeEventListener('loadedmetadata', onMeta);
-    if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
+  const applyResumeAt = () => {
+    if (startAt !== null) {
+      if (!audio.duration || resumeAt < audio.duration) audio.currentTime = resumeAt;
+    } else if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
       audio.currentTime = resumeAt;
     }
     updatePlayerUi();
   };
-  audio.addEventListener('loadedmetadata', onMeta);
+  const onMeta = () => {
+    audio.removeEventListener('loadedmetadata', onMeta);
+    applyResumeAt();
+  };
+  if (audio.readyState >= 1) applyResumeAt();
+  else audio.addEventListener('loadedmetadata', onMeta);
   // Assert the session before play() so lock screen/car controls
   // exist even if this play attempt fails.
   setMediaSession();
@@ -2250,14 +2256,20 @@ async function restoreNowPlaying() {
   audio.playbackRate = ep.live ? 1 : (settings.speed || 1);
   applyVolume();
   const resumeAt = ep.live ? 0 : (progress[key]?.pos ?? saved.pos ?? 0);
-  const onMeta = () => {
-    audio.removeEventListener('loadedmetadata', onMeta);
-    if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
+  const applyResumeAt = () => {
+    if (startAt !== null) {
+      if (!audio.duration || resumeAt < audio.duration) audio.currentTime = resumeAt;
+    } else if (resumeAt > 5 && (!audio.duration || resumeAt < audio.duration - 10)) {
       audio.currentTime = resumeAt;
     }
     updatePlayerUi();
   };
-  audio.addEventListener('loadedmetadata', onMeta);
+  const onMeta = () => {
+    audio.removeEventListener('loadedmetadata', onMeta);
+    applyResumeAt();
+  };
+  if (audio.readyState >= 1) applyResumeAt();
+  else audio.addEventListener('loadedmetadata', onMeta);
   // Loaded and paused, session asserted — no autoplay. If the user
   // then gets in the car, the play command lands here. Count it as
   // long-paused for the diagnostic; resume still goes plain if the
@@ -5964,7 +5976,7 @@ async function handleAction(action, el) {
       const seconds = Number(el.dataset.seconds);
       const ep = episodeState.ep;
       const show = episodeState.show;
-      if (current && ep && episodeKey(current.ep) === episodeKey(ep)) {
+      if (current && ep && episodesMatch(current.ep, ep)) {
         audio.currentTime = seconds;
         audio.play().catch(() => {});
         updatePlayerUi();

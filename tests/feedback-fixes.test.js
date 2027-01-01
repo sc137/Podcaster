@@ -49,3 +49,9 @@ test('Library: Streams under podcast list, Latest first', () => {
   assert.ok(lib.indexOf('Latest episodes') < lib.indexOf('data-scroll-key="subscriptions"'));
   assert.ok(lib.indexOf('data-scroll-key="subscriptions"') < lib.lastIndexOf('${streamsHtml}'));
 });
+
+test('chapter seek uses cross-source identity and honors explicit startAt', () => {
+  assert.match(app, /episodesMatch\(current\.ep, ep\)/);
+  assert.match(app, /if \(startAt !== null\) \{\n      if \(!audio\.duration \|\| resumeAt < audio\.duration\) audio\.currentTime = resumeAt;/);
+  assert.match(app, /audio\.readyState >= 1\) applyResumeAt\(\)/);
+});
